@@ -151,7 +151,8 @@ function updateCamera(dt: number): void {
 }
 
 // ---------- loop ----------
-loadLevel(0);
+// ?level=N starts at sector N (1-based); handy for testing backdrops.
+loadLevel(Math.max(0, (Number(new URLSearchParams(location.search).get('level')) || 1) - 1));
 
 let last = performance.now();
 let acc = 0;
