@@ -6,7 +6,7 @@ import { LEVELS } from './levels';
 import { createBackdrop, type Backdrop } from './backdrops';
 import { Ship, type ShipStatus } from './ship';
 import { stepShip, tuning, type InputState } from './physics';
-import { Hud } from './hud';
+import { Hud, HUD_HEIGHT } from './hud';
 import { RetroRenderer } from './retro';
 
 const FIXED_DT = 1 / 120;
@@ -25,9 +25,13 @@ scene.add(new THREE.HemisphereLight(0xaab4ff, 0x302040, 1.6));
 const sun = new THREE.DirectionalLight(0xffffff, 1.8);
 sun.position.set(-5, 10, 6);
 scene.add(sun);
+// cool rim light from ahead so the ship's silhouette reads against dark space
+const rim = new THREE.DirectionalLight(0x88aaff, 0.9);
+rim.position.set(4, 3, -8);
+scene.add(rim);
 
 const ship = new Ship({ x: laneX(2), y: 0, z: rowZ(1) });
-scene.add(ship.object);
+scene.add(ship.object, ship.shadow);
 
 const hud = new Hud(app);
 
@@ -120,6 +124,14 @@ function fixedStep(dt: number): void {
   else if (s.status === 'crashed' && statusTime >= CRASH_RESTART_DELAY) restart();
 }
 
+/** Top of the solid tile directly under the ship's center, or null over a gap. */
+function groundUnderShip(): number | null {
+  const s = ship.state;
+  const probe = { minX: s.x - 0.05, maxX: s.x + 0.05, minY: 0, maxY: 0, minZ: s.z - 0.05, maxZ: s.z + 0.05 };
+  const tiles = track.tilesOverlappingXZ(probe);
+  return tiles.length ? Math.max(...tiles.map((t) => t.box.maxY)) : null;
+}
+
 // ---------- camera ----------
 const camPos = new THREE.Vector3();
 const camLook = new THREE.Vector3();
@@ -127,7 +139,7 @@ const camLook = new THREE.Vector3();
 function cameraTargets(): void {
   const s = ship.state;
   const y = Math.max(s.y, -4);
-  camPos.set(s.x * 0.6, y + 3.0, s.z + 7.5);
+  camPos.set(s.x * 0.6, y + 2.6, s.z + 6.4);
   camLook.set(s.x * 0.8, y + 0.4, s.z - 8);
 }
 
@@ -166,7 +178,7 @@ function frame(now: number): void {
   if (retro.syncSize()) {
     camera.aspect = retro.width / retro.height;
     camera.updateProjectionMatrix();
-    hud.resize(retro.width, retro.height);
+    hud.resize(Math.round((HUD_HEIGHT * window.innerWidth) / Math.max(1, window.innerHeight)), HUD_HEIGHT);
   }
 
   acc += dt;
@@ -175,7 +187,7 @@ function frame(now: number): void {
     acc -= FIXED_DT;
   }
 
-  ship.sync(simTime);
+  ship.sync(simTime, groundUnderShip());
   track.animate(simTime);
   updateCamera(dt);
   backdrop.update(simTime, camera);

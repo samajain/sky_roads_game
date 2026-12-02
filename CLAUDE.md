@@ -18,7 +18,7 @@ src/physics.ts      DEFAULT_TUNING / live `tuning`, AABB helpers, stepShip() (sp
 src/track.ts        TILE codes, lane/row geometry, pixel-art tile textures, tile queries, crumble timers, reset/dispose
 src/levels.ts       LEVELS: name, backdrop id, palette and grid for each sector
 src/backdrops.ts    per-level space scenery (gas giant, nebula, pulsar, supernova, black hole, galaxy)
-src/ship.ts         ShipState, SHIP_SIZE (collision box), flat-shaded wedge mesh, engine flame/glow, sync()
+src/ship.ts         ShipState, SHIP_SIZE (collision box), low-poly fighter mesh (lofted hull, canopy, wings, twin engines), blob shadow, sync()
 src/hud.ts          low-res canvas HUD (cockpit dashboard, pixel-font messages) + DOM debug panel (H)
 src/pixelfont.ts    5x7 bitmap font: drawText() / textWidth()
 src/retro.ts        RetroRenderer: low-res render target -> Bayer-dither color quantize -> pixelated upscale
@@ -27,8 +27,8 @@ src/style.css       pixelated canvas scaling, DOS-style debug dialog
 Dependencies flow `main → everything`, `physics → track, ship` and `hud → physics, retro, pixelfont`. `track`, `levels` and `backdrops` import only *types* from each other and from physics, so there are no runtime cycles. Keep it that way.
 
 ## Retro look (retro.ts, hud.ts)
-- The scene renders into a `pixelHeight`-tall render target (default 240; width follows the window aspect). A post shader converts to sRGB, quantizes each channel to `colorLevels` (default 6, about 216 colors) with a 4×4 Bayer ordered dither scaled by `dither`, and draws at that size. CSS `image-rendering: pixelated` stretches it to the window.
-- The HUD is a second canvas at the same low resolution, drawn every frame with `pixelfont.ts`. The bottom ~30 px is a cockpit dashboard: speed gauge, sector name and progress bar, time, and JMP/BST lights. Center messages use colour cycling.
+- The scene renders into a `pixelHeight`-tall render target (default 360; width follows the window aspect). A post shader converts to sRGB, quantizes each channel to `colorLevels` (default 12) with a 4×4 Bayer ordered dither scaled by `dither` (default 0.6), and draws at that size. For the full DOS look use 240 / 6 / 1. CSS `image-rendering: pixelated` stretches it to the window.
+- The HUD is a second canvas at its own fixed resolution (`HUD_HEIGHT` = 300 in hud.ts), drawn every frame with `pixelfont.ts`. The bottom ~30 px is a cockpit dashboard: speed gauge, sector name and progress bar, time, and JMP/BST lights. Center messages use colour cycling.
 - Tiles use `MeshBasicMaterial` (unlit, flat colours) with 16×32 pixel-art top textures (`NearestFilter`), darker sides and a lighter front face. Normal tiles alternate shades per row.
 - Fog uses the level's `sky` colour (near 40, far 170) so the track fades in from the distance. Backdrops are not fogged.
 
@@ -86,7 +86,7 @@ Each builder returns `{ group, update(time, camera), dispose() }`. `update` copi
 | crumbleDelay | 0.4 | seconds from first touch until a crumble tile drops |
 | deathY | -15 | falling below this height restarts the run |
 
-`DEFAULT_RETRO` (retro.ts): `pixelHeight` 240, `colorLevels` 6, `dither` 1.
+`DEFAULT_RETRO` (retro.ts): `pixelHeight` 360, `colorLevels` 12, `dither` 0.6.
 
 `tuning` and `retroSettings` are the live mutable copies. The debug panel (H) writes to them directly, and **Reset defaults** restores both. Slider changes are not saved: to keep a value, copy it into the defaults.
 

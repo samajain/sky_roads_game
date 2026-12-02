@@ -3,9 +3,9 @@
 import * as THREE from 'three';
 
 export const DEFAULT_RETRO = {
-  pixelHeight: 240, // internal vertical resolution (width follows the window aspect)
-  colorLevels: 6, // levels per RGB channel (6 -> 216-color "VGA-ish" palette)
-  dither: 1, // 0 = flat posterize, 1 = full 4x4 Bayer dither
+  pixelHeight: 360, // internal vertical resolution (width follows the window aspect); 240 = full DOS look
+  colorLevels: 12, // levels per RGB channel (lower = chunkier palette, 6 = 216-color VGA-ish)
+  dither: 0.6, // 0 = flat posterize, 1 = full 4x4 Bayer dither
 };
 export type RetroSettings = typeof DEFAULT_RETRO;
 export const retroSettings: RetroSettings = { ...DEFAULT_RETRO };

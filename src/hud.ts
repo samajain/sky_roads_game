@@ -35,6 +35,9 @@ const SLIDERS: SliderDef[] = [
   { target: R, defaults: RD, key: 'dither', label: 'Dither', min: 0, max: 1, step: 0.05 },
 ];
 
+/** The HUD canvas has its own fixed vertical resolution, independent of the 3D pixel height. */
+export const HUD_HEIGHT = 300;
+
 export interface HudData {
   speed: number;
   boost: number;
@@ -55,14 +58,43 @@ export interface HudData {
   vy: number;
 }
 
-// Dashboard colors
-const PANEL = '#24243a';
-const PANEL_HI = '#6a6a90';
-const PANEL_MID = '#3c3c5a';
-const PANEL_LO = '#0a0a14';
-const SCREEN = '#06060c';
+// Cockpit colors
+const HULL = '#1e2034';
+const HULL_HI = '#62668e';
+const HULL_MID = '#33364f';
+const HULL_LO = '#090a12';
+const SCREEN = '#03100c';
+const PHOSPHOR = '#5cff9a';
+const PHOS_DIM = '#1f6a40';
+const AMBER = '#ffb43c';
 const DIM = '#5a6a8a';
 const CYCLE = ['#ff3cdc', '#ffdc3c', '#3cffdc', '#3c8cff', '#ff8c3c'];
+const LED_COLORS = ['#ff3c3c', '#ffdc3c', '#3cff6a', '#3cc8ff', '#ff3cdc'];
+
+interface Rect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** Positions of cockpit parts for the current HUD size. */
+interface Layout {
+  full: boolean; // wide enough for the round gauges
+  speedDial: { x: number; y: number; r: number };
+  radar: { x: number; y: number; r: number };
+  left: Rect;
+  center: Rect;
+  right: Rect;
+  leds: { x: number; y: number; c: string; phase: number }[];
+  topBar: number; // canopy bar height at the center
+}
+
+/** Integer pseudo-random hash for deterministic decorations. */
+const hash = (n: number) => {
+  const x = Math.sin(n * 127.1) * 43758.5453;
+  return x - Math.floor(x);
+};
 
 export class Hud {
   private readonly canvas: HTMLCanvasElement;
