@@ -4,6 +4,7 @@ import { DEFAULT_TUNING, tuning } from './physics';
 import { DEFAULT_RETRO, retroSettings } from './retro';
 import { drawText, textWidth } from './pixelfont';
 import type { ShipStatus } from './ship';
+import type { ButtonId } from './touch';
 
 type NumRecord = Record<string, number>;
 
@@ -64,6 +65,8 @@ export interface HudData {
   best: number; // best endless distance this session
   zoneName: string; // endless: current backdrop zone
   zoneTime: number; // endless: seconds since entering the zone
+  touch: boolean; // show the touch buttons
+  pressed: ReadonlySet<string>; // touch buttons currently held
 }
 
 // Cockpit colors
@@ -95,6 +98,25 @@ interface Layout {
   right: Rect;
   leds: { x: number; y: number; c: string; phase: number }[];
   topBar: number; // canopy bar height at the center
+  portrait: boolean;
+  buttons: Button[];
+}
+
+/** A touch button drawn as part of the cockpit. */
+interface Button extends Rect {
+  id: ButtonId;
+  label: string;
+  round?: boolean;
+  overlay?: boolean; // drawn over the 3D view (landscape), so semi-transparent
+}
+
+/** Cockpit proportions for the current orientation. */
+interface Geometry {
+  console: number; // center console height
+  wing: number; // extra height of the dashboard wings at the screen edges
+  flat: number; // half-width (fraction) of the flat center console
+  pillarTop: number; // window pillar width at the top
+  pillarBot: number; // window pillar width where it meets the dashboard
 }
 
 /** Integer pseudo-random hash for deterministic decorations. */
@@ -111,6 +133,7 @@ export class Hud {
   private readonly sliderEls: { def: SliderDef; input: HTMLInputElement; value: HTMLElement }[] = [];
   private readonly frame = document.createElement('canvas');
   private layout: Layout | null = null;
+  private geo: Geometry = { console: 44, wing: 32, flat: 0.34, pillarTop: 46, pillarBot: 12 };
 
   constructor(root: HTMLElement) {
     this.canvas = document.createElement('canvas');
@@ -155,11 +178,43 @@ export class Hud {
     this.syncSliders();
   }
 
-  resize(w: number, h: number): void {
+  /**
+   * Picks the HUD resolution for a viewport (CSS px) and rebuilds the cockpit.
+   * Landscape: 200-300 lines tall (fewer on small screens, so text stays readable).
+   * Portrait (phones): 320 wide with a tall cockpit console that holds the touch buttons.
+   */
+  resize(vw: number, vh: number): void {
+    const aspect = vw / Math.max(1, vh);
+    let w: number;
+    let h: number;
+    if (aspect < 1) {
+      w = 320;
+      h = Math.round(320 / aspect);
+    } else {
+      h = Math.max(200, Math.min(HUD_HEIGHT, Math.round(vh * 0.6)));
+      w = Math.round(h * aspect);
+    }
     this.canvas.width = w;
     this.canvas.height = h;
     this.ctx.imageSmoothingEnabled = false;
     this.buildFrame(w, h);
+  }
+
+  /** Fraction of the 3D view height to shift the picture up so the ship sits above the console. */
+  get viewShift(): number {
+    return this.layout?.portrait ? 0.13 : 0;
+  }
+
+  /** Cockpit button under a client (CSS px) position, with a little extra margin for fingers. */
+  hitButton(clientX: number, clientY: number): ButtonId | null {
+    if (!this.layout) return null;
+    const x = (clientX * this.canvas.width) / window.innerWidth;
+    const y = (clientY * this.canvas.height) / window.innerHeight;
+    const pad = 5;
+    for (const b of this.layout.buttons) {
+      if (x >= b.x - pad && x < b.x + b.w + pad && y >= b.y - pad && y < b.y + b.h + pad) return b.id;
+    }
+    return null;
   }
 
   toggleDebug(): void {
@@ -181,9 +236,10 @@ export class Hud {
 
     if (!this.layout) return;
     this.drawCockpit(d, W);
+    if (d.touch) this.drawButtons(d);
     this.drawMessages(d, W, H);
 
-    if (d.level === 1 && d.attempt === 1 && d.runTime < 7 && d.status === 'playing') {
+    if (!d.touch && d.level === 1 && d.attempt === 1 && d.runTime < 7 && d.status === 'playing') {
       drawText(g, 'A/D STEER  W/S SPEED  SPACE JUMP  P PAUSE  R RETRY  M SOUND  H DEBUG', W / 2, 24, { align: 'center', color: '#c8d0ff', shadow: '#000' });
     }
 
@@ -208,9 +264,9 @@ export class Hud {
 
   /** Y of the dashboard's top edge at column x: a flat center console with wings rising to the sides. */
   private dashTop(x: number, W: number, H: number): number {
+    const g = this.geo;
     const u = Math.abs((2 * (x + 0.5)) / W - 1);
-    const c = 0.34;
-    return u < c ? H - 44 : H - 44 - Math.round(((u - c) / (1 - c)) * 32);
+    return u < g.flat ? H - g.console : H - g.console - Math.round(((u - g.flat) / (1 - g.flat)) * g.wing);
   }
 
   /** Builds the static cockpit frame (canopy bar, pillars, dashboard shell) and the layout. */
@@ -219,13 +275,19 @@ export class Hud {
     this.frame.height = H;
     const g = this.frame.getContext('2d')!;
     g.clearRect(0, 0, W, H);
-    const topBar = 9;
+    const portrait = W < H;
+    // Cockpit proportions. Portrait gets a much taller console (screens + touch buttons) and thinner pillars.
+    this.geo = portrait
+      ? { console: Math.round(H * 0.3), wing: 24, flat: 0.45, pillarTop: 24, pillarBot: 7 }
+      : { console: 44, wing: 32, flat: 0.34, pillarTop: 46, pillarBot: 12 };
+    const G = this.geo;
+    const topBar = portrait ? 12 : 9;
     const barBottom = (x: number) => {
       const u = (2 * (x + 0.5)) / W - 1;
       return topBar + Math.round(8 * u * u);
     };
     const pillarEnd = this.dashTop(0, W, H);
-    const pillarEdge = (y: number) => Math.round(46 - (34 * y) / pillarEnd);
+    const pillarEdge = (y: number) => Math.round(G.pillarTop - ((G.pillarTop - G.pillarBot) * y) / pillarEnd);
 
     // Window pillars (diagonal struts down each side)
     for (let y = 0; y < pillarEnd; y++) {
@@ -261,8 +323,8 @@ export class Hud {
     // Faint canopy glass glints
     g.fillStyle = 'rgba(200,230,255,0.07)';
     for (let i = 0; i < 26; i++) {
-      g.fillRect(58 + i, 22 + i * 2, 1, 2);
-      g.fillRect(66 + i, 22 + i * 2, 1, 2);
+      g.fillRect(G.pillarTop + 12 + i, 22 + i * 2, 1, 2);
+      g.fillRect(G.pillarTop + 20 + i, 22 + i * 2, 1, 2);
     }
 
     // Dashboard shell
@@ -278,19 +340,31 @@ export class Hud {
       g.fillRect(x, H - 1, 1, 1);
     }
     // Hazard stripes on the console lip
-    const lipL = Math.round(W * 0.33);
+    const lipL = Math.round((W * (1 - G.flat)) / 2);
     const lipR = W - lipL;
     for (let x = lipL + 2; x < lipR - 2; x++) {
       g.fillStyle = Math.floor((x - lipL) / 3) % 2 ? '#e8c020' : '#141414';
-      if (x - lipL < 22 || lipR - x < 22) g.fillRect(x, H - 42, 1, 2);
+      if (x - lipL < 22 || lipR - x < 22) g.fillRect(x, H - G.console + 2, 1, 2);
     }
 
-    const full = W >= 430;
-    const sw = Math.max(76, Math.min(104, Math.floor(W * 0.19)));
-    const sideX = full ? 62 : 4;
-    const left: Rect = { x: sideX, y: H - 38, w: sw, h: 33 };
-    const right: Rect = { x: W - sideX - sw, y: H - 38, w: sw, h: 33 };
-    const center: Rect = { x: left.x + sw + 8, y: H - 38, w: right.x - 8 - (left.x + sw + 8), h: 33 };
+    const full = !portrait && W >= 430;
+    let left: Rect;
+    let right: Rect;
+    let center: Rect;
+    if (portrait) {
+      // three screens in a row at the top of the console
+      const sy = H - G.console + 9;
+      const sw = Math.floor((W - 16 - 12) / 3);
+      left = { x: 8, y: sy, w: sw, h: 33 };
+      center = { x: 8 + sw + 6, y: sy, w: sw, h: 33 };
+      right = { x: 8 + 2 * (sw + 6), y: sy, w: W - 8 - (8 + 2 * (sw + 6)), h: 33 };
+    } else {
+      const sw = Math.max(76, Math.min(104, Math.floor(W * 0.19)));
+      const sideX = full ? 62 : 4;
+      left = { x: sideX, y: H - 38, w: sw, h: 33 };
+      right = { x: W - sideX - sw, y: H - 38, w: sw, h: 33 };
+      center = { x: left.x + sw + 8, y: H - 38, w: right.x - 8 - (left.x + sw + 8), h: 33 };
+    }
     const speedDial = { x: 31, y: H - 26, r: 18 };
     const radar = { x: W - 32, y: H - 26, r: 18 };
 
@@ -328,7 +402,97 @@ export class Hud {
       ledRow(left.x, left.x + left.w - 6);
       ledRow(right.x + 6, right.x + right.w);
     }
-    this.layout = { full, speedDial, radar, left, center, right, leds, topBar };
+
+    // Touch buttons. Portrait: built into the console under the screens. Landscape: thumb pads over the
+    // lower corners of the view, plus pause/sound in the canopy bar corners.
+    const buttons: Button[] = [];
+    if (portrait) {
+      const y1 = left.y + left.h + 12;
+      const bh = Math.max(44, Math.min(96, H - 22 - y1));
+      const half = Math.floor((bh - 4) / 2);
+      buttons.push(
+        { id: 'left', label: '<', x: 8, y: y1, w: 60, h: bh },
+        { id: 'right', label: '>', x: 72, y: y1, w: 60, h: bh },
+        { id: 'pause', label: 'II', x: 138, y: y1, w: 40, h: half },
+        { id: 'snd', label: 'SND', x: 138, y: y1 + half + 4, w: 40, h: half },
+        { id: 'thr', label: 'THR', x: 184, y: y1, w: 46, h: half },
+        { id: 'brk', label: 'BRK', x: 184, y: y1 + half + 4, w: 46, h: half },
+        { id: 'jump', label: 'JUMP', x: 236, y: y1, w: W - 8 - 236, h: bh, round: true },
+      );
+      // a row of indicator LEDs along the bottom edge
+      for (let x = 10; x < W - 10; x += 8) {
+        const y = H - 8;
+        if (y < y1 + bh + 2) break;
+        g.fillStyle = HULL_LO;
+        g.fillRect(x - 1, y - 1, 6, 5);
+        leds.push({ x, y, c: LED_COLORS[Math.floor(hash(x) * LED_COLORS.length)], phase: hash(x + 7) });
+      }
+    } else {
+      const by = this.dashTop(0, W, H) - 8;
+      buttons.push(
+        { id: 'left', label: '<', x: 16, y: by - 44, w: 40, h: 40, overlay: true },
+        { id: 'right', label: '>', x: 62, y: by - 44, w: 40, h: 40, overlay: true },
+        { id: 'jump', label: 'JUMP', x: W - 64, y: by - 52, w: 48, h: 48, round: true, overlay: true },
+        { id: 'thr', label: 'THR', x: W - 112, y: by - 52, w: 40, h: 22, overlay: true },
+        { id: 'brk', label: 'BRK', x: W - 112, y: by - 26, w: 40, h: 22, overlay: true },
+        { id: 'pause', label: 'II', x: 4, y: 1, w: 26, h: 13 },
+        { id: 'snd', label: 'SND', x: W - 30, y: 1, w: 26, h: 13 },
+      );
+    }
+    this.layout = { full, portrait, speedDial, radar, left, center, right, leds, topBar, buttons };
+  }
+
+  /** Chunky pixel buttons: bevelled (inverted while held), colored by function. */
+  private drawButtons(d: HudData): void {
+    const g = this.ctx;
+    const FACE: Record<ButtonId, string> = {
+      left: '#3a3f66',
+      right: '#3a3f66',
+      jump: '#c02838',
+      thr: '#2a8a44',
+      brk: '#a8761c',
+      pause: '#4a4a5e',
+      snd: '#4a4a5e',
+    };
+    for (const b of this.layout!.buttons) {
+      const down = d.pressed.has(b.id);
+      g.globalAlpha = b.overlay ? (down ? 0.9 : 0.6) : 1;
+      const face = FACE[b.id];
+      const hi = down ? HULL_LO : '#c8ccf0';
+      const lo = down ? '#c8ccf0' : HULL_LO;
+      if (b.round) {
+        const r = Math.floor(Math.min(b.w, b.h) / 2);
+        const cx = Math.round(b.x + b.w / 2);
+        const cy = Math.round(b.y + b.h / 2);
+        disc(g, cx, cy, r, HULL_LO);
+        disc(g, cx - 1, cy - 1, r - 2, hi);
+        disc(g, cx + 1, cy + 1, r - 2, lo);
+        disc(g, cx, cy, r - 3, down ? '#801820' : face);
+        drawText(g, b.label, cx + (down ? 1 : 0), cy - 3 + (down ? 1 : 0), { align: 'center', color: '#ffffff', shadow: '#000' });
+      } else {
+        g.fillStyle = HULL_LO;
+        g.fillRect(b.x - 1, b.y - 1, b.w + 2, b.h + 2);
+        g.fillStyle = hi;
+        g.fillRect(b.x, b.y, b.w, b.h);
+        g.fillStyle = lo;
+        g.fillRect(b.x + 1, b.y + 1, b.w - 1, b.h - 1);
+        g.fillStyle = face;
+        g.fillRect(b.x + 1, b.y + 1, b.w - 2, b.h - 2);
+        if (down) {
+          g.fillStyle = 'rgba(0,0,0,0.3)';
+          g.fillRect(b.x + 1, b.y + 1, b.w - 2, b.h - 2);
+        }
+        const big = b.h >= 36 && b.label.length === 1 ? 2 : 1;
+        const label = b.id === 'snd' && d.muted ? 'OFF' : b.label;
+        drawText(g, label, b.x + b.w / 2 + (down ? 1 : 0), b.y + b.h / 2 - (7 * big) / 2 + (down ? 1 : 0), {
+          align: 'center',
+          scale: big,
+          color: '#ffffff',
+          shadow: '#000',
+        });
+      }
+    }
+    g.globalAlpha = 1;
   }
 
   /** CRT background: dark green glass. Scanlines are added by crtFinish(). */
@@ -492,7 +656,8 @@ export class Hud {
     const cy = Math.round(H * 0.3);
     const cycle = CYCLE[Math.floor(d.time * 10) % CYCLE.length];
     const blink = Math.floor(d.time * 3) % 2 === 0;
-    const big = Math.max(2, Math.floor(H / 80));
+    // Scale big text by height, but never wider than the screen (portrait phones).
+    const big = Math.max(1, Math.min(Math.floor(H / 80), Math.floor(W / 112)));
 
     if (d.paused) {
       // game time is frozen, so animate from the wall clock

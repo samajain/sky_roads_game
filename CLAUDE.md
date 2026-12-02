@@ -23,6 +23,7 @@ src/ship.ts         ShipState, SHIP_SIZE (collision box), sleek low-poly ship me
 src/hud.ts          low-res canvas HUD (spaceship cockpit: canopy frame, console, CRT screens, speed dial, radar) + DOM debug panel (H)
 src/audio.ts        GameAudio: Web Audio 8-bit sound effects (jump, launch, land, boost, accelerate, decelerate, crash, fall, win, warp), M mutes
 src/warp.ts         WarpStreaks: star-streak tunnel around the camera during takeoff
+src/touch.ts        TouchControls: multi-touch tracking over the HUD's cockpit buttons (held set + press callback)
 src/pixelfont.ts    5x7 bitmap font: drawText() / textWidth()
 src/retro.ts        RetroRenderer: low-res render target -> Bayer-dither color quantize -> pixelated upscale
 src/style.css       pixelated canvas scaling, DOS-style debug dialog
@@ -115,11 +116,21 @@ Touching a goal tile sets status **won**, but the ship stays under player contro
 
 Falling below `deathY` sets the status to **fell**, and `main.ts` restarts immediately. A crash restarts after 1 s, and **R** restarts at any time. After docking on a goal, Space or Enter loads the next sector, wrapping to 1 after the last. Overrunning the goal warps to the next sector automatically (see above).
 
+## Mobile (touch.ts, hud.ts, retro.ts, main.ts)
+- `Hud.resize(vw, vh)` picks its own resolution. In landscape the HUD is 200–300 lines tall (`HUD_HEIGHT` cap; fewer on small screens so text stays readable). In portrait it is 320 wide with a tall console (`geo.console` = 30% of height) holding the three CRTs and the touch buttons. Cockpit proportions live in `Geometry` (`geo`).
+- Touch buttons (`Layout.buttons`) are drawn by the HUD and hit-tested by `hud.hitButton()`. Landscape has thumb pads over the lower view corners, plus pause/SND in the canopy corners. Portrait has the buttons in the console. They are shown when the device has a coarse pointer, after the first touch, or with `?touch=1`.
+- Keyboard and touch share `press(id)` in main.ts for one-shot actions. Held buttons feed `readInput()`. The first touch also requests fullscreen (Android).
+- Portrait 3D view: `retroSettings.pixelHeight` sets the short side. The camera sits higher and further back with a wider FOV (84), and `camera.setViewOffset` shifts the picture up by `hud.viewShift` so the ship sits above the console.
+- index.html and style.css disable zoom, scrolling, pull-to-refresh and long-press callouts.
+- To preview both phone layouts on desktop, use `.shots/phone.html` (gitignored; iframes at 390×844 and 844×390 with `?touch=1`). Desktop Chrome can't make a window narrower than about 500 px.
+
 ## Audio (audio.ts)
 All sounds are synthesized (oscillators + a noise buffer); there are no asset files and no background music. The context is created and resumed on any user gesture (`unlock()` on keydown/keyup/pointer/click/touch), which also plays a silent primer buffer. The cockpit SND light is lit only while the context is actually running and not muted. `main.ts` triggers cues from state changes in `fixedStep`: a vy jump → jump or launch, landing after falling → land, a boost increase → boost, and status changes → crash, fall or win. Pressing W/↑ or S/↓ (not key repeat) plays accelerate/decelerate from the keydown handler.
 
 ## Controls
-A/D or ←/→ steer · W/S or ↑/↓ throttle and brake · Space jump · P/Esc pause · R restart · M mute · H debug panel · 1–6 jump to sector · N next sector · on the goal: S to dock then Space/Enter → next sector, or fly off the end to warp
+Touch: ◀ ▶ steer · THR/BRK · JUMP (hold to hop; tap to go to the next sector when docked) · II pause · SND mute
+
+Keyboard: A/D or ←/→ steer · W/S or ↑/↓ throttle and brake · Space jump · P/Esc pause · R restart · M mute · H debug panel · 1–6 jump to sector · N next sector · on the goal: S to dock then Space/Enter → next sector, or fly off the end to warp
 
 ## Gotchas
 - The frame `dt` is clamped to ≥ 0: the first rAF timestamp can be earlier than the `performance.now()` taken at startup. A negative dt once made the white warp flash grow and froze the clock.

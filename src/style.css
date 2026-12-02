@@ -8,6 +8,13 @@ body {
   height: 100%;
   overflow: hidden;
   background: #000;
+  /* touch: no scrolling, pinch-zoom, pull-to-refresh, text selection or long-press callouts */
+  touch-action: none;
+  overscroll-behavior: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
 #app {

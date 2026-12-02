@@ -7,7 +7,8 @@ import { createBackdrop, type Backdrop, type BackdropId } from './backdrops';
 import { Ship, type ShipStatus } from './ship';
 import { stepShip, tuning, levelMods, type InputState } from './physics';
 import { endlessSpeed } from './endless';
-import { Hud, HUD_HEIGHT } from './hud';
+import { Hud } from './hud';
+import { TouchControls, type ButtonId } from './touch';
 import { RetroRenderer } from './retro';
 import { GameAudio } from './audio';
 import { WarpStreaks } from './warp';
@@ -103,15 +104,13 @@ window.addEventListener('keydown', (e) => {
   keys.add(e.code);
   audio.unlock(); // browsers only allow sound after a user gesture
   if (e.repeat) return;
-  const s = ship.state;
-  if ((e.code === 'Space' || e.code === 'Enter') && s.status === 'won' && s.speed < 0.5 && statusTime > 0.6) loadLevel(levelIndex + 1);
-  else if (e.code === 'KeyP' || e.code === 'Escape') {
-    if (s.status === 'playing') paused = !paused;
-  } else if (e.code === 'KeyR') restart();
-  else if ((e.code === 'KeyW' || e.code === 'ArrowUp') && s.status === 'playing' && !paused) audio.accelerate();
-  else if ((e.code === 'KeyS' || e.code === 'ArrowDown') && s.status === 'playing' && !paused) audio.decelerate();
+  if (e.code === 'Space' || e.code === 'Enter') press('jump');
+  else if (e.code === 'KeyP' || e.code === 'Escape') press('pause');
+  else if (e.code === 'KeyR') restart();
+  else if (e.code === 'KeyW' || e.code === 'ArrowUp') press('thr');
+  else if (e.code === 'KeyS' || e.code === 'ArrowDown') press('brk');
   else if (e.code === 'KeyH') hud.toggleDebug();
-  else if (e.code === 'KeyM') audio.toggleMute();
+  else if (e.code === 'KeyM') press('snd');
   else if (e.code === 'KeyN') loadLevel(levelIndex + 1);
   else if (/^Digit[1-9]$/.test(e.code)) {
     const n = Number(e.code.slice(5)) - 1;
@@ -119,6 +118,34 @@ window.addEventListener('keydown', (e) => {
   }
 });
 window.addEventListener('keyup', (e) => keys.delete(e.code));
+
+/** One-shot actions shared by the keyboard and the touch buttons. */
+function press(id: ButtonId): void {
+  const s = ship.state;
+  if (id === 'jump') {
+    if (s.status === 'won' && s.speed < 0.5 && statusTime > 0.6) loadLevel(levelIndex + 1);
+  } else if (id === 'pause') {
+    if (s.status === 'playing') paused = !paused;
+  } else if (id === 'thr') {
+    if (s.status === 'playing' && !paused) audio.accelerate();
+  } else if (id === 'brk') {
+    if (s.status === 'playing' && !paused) audio.decelerate();
+  } else if (id === 'snd') audio.toggleMute();
+}
+
+// Touch: cockpit buttons drawn by the HUD. The first touch also tries fullscreen (Android) for immersion.
+let triedFullscreen = false;
+const touch = new TouchControls(
+  (x, y) => hud.hitButton(x, y),
+  (id) => {
+    audio.unlock();
+    if (!triedFullscreen) {
+      triedFullscreen = true;
+      document.documentElement.requestFullscreen?.({ navigationUI: 'hide' }).catch(() => {});
+    }
+    press(id);
+  },
+);
 // Unlock audio on any user gesture (browsers differ in which events count).
 for (const ev of ['pointerdown', 'pointerup', 'click', 'touchend', 'keyup'] as const) window.addEventListener(ev, () => audio.unlock());
 window.addEventListener('blur', () => {
@@ -128,11 +155,11 @@ window.addEventListener('blur', () => {
 
 function readInput(): InputState {
   return {
-    left: keys.has('KeyA') || keys.has('ArrowLeft'),
-    right: keys.has('KeyD') || keys.has('ArrowRight'),
-    throttle: keys.has('KeyW') || keys.has('ArrowUp'),
-    brake: keys.has('KeyS') || keys.has('ArrowDown'),
-    jump: keys.has('Space'),
+    left: keys.has('KeyA') || keys.has('ArrowLeft') || touch.held.has('left'),
+    right: keys.has('KeyD') || keys.has('ArrowRight') || touch.held.has('right'),
+    throttle: keys.has('KeyW') || keys.has('ArrowUp') || touch.held.has('thr'),
+    brake: keys.has('KeyS') || keys.has('ArrowDown') || touch.held.has('brk'),
+    jump: keys.has('Space') || touch.held.has('jump'),
   };
 }
 
@@ -232,11 +259,19 @@ function groundUnderShip(): number | null {
 const camPos = new THREE.Vector3();
 const camLook = new THREE.Vector3();
 
+/** Portrait screens: the camera sits higher and further back with a wider lens so the whole track fits. */
+const isPortrait = () => retro.height > retro.width;
+
 function cameraTargets(): void {
   const s = ship.state;
   const y = Math.max(s.y, -4);
-  camPos.set(s.x * 0.6, y + 2.6, s.z + 6.4);
-  camLook.set(s.x * 0.8, y + 0.4, s.z - 8);
+  if (isPortrait()) {
+    camPos.set(s.x * 0.5, y + 4.2, s.z + 10);
+    camLook.set(s.x * 0.7, y, s.z - 10);
+  } else {
+    camPos.set(s.x * 0.6, y + 2.6, s.z + 6.4);
+    camLook.set(s.x * 0.8, y + 0.4, s.z - 8);
+  }
 }
 
 function snapCamera(): void {
@@ -253,7 +288,7 @@ function updateCamera(dt: number): void {
     camPos.copy(warpCam).add(new THREE.Vector3(0, t * 1.5, -t * 6));
     camera.position.lerp(camPos, 1 - Math.exp(-4 * dt));
     camera.lookAt(s.x, s.y + 0.3, s.z);
-    camera.fov = 70 + 45 * THREE.MathUtils.smoothstep(t, 0.6, 2.4);
+    camera.fov = (isPortrait() ? 88 : 70) + 45 * THREE.MathUtils.smoothstep(t, 0.6, 2.4);
     camera.updateProjectionMatrix();
     return;
   }
@@ -261,7 +296,7 @@ function updateCamera(dt: number): void {
   camera.position.lerp(camPos, 1 - Math.exp(-8 * dt));
   camera.lookAt(camLook);
   const speedFrac = THREE.MathUtils.clamp((s.speed + s.boost) / Math.max(tuning.maxSpeed, 1), 0, 1.4);
-  const fov = 64 + 12 * speedFrac;
+  const fov = (isPortrait() ? 84 : 64) + 12 * speedFrac;
   if (Math.abs(camera.fov - fov) > 0.05) {
     camera.fov += (fov - camera.fov) * Math.min(1, 4 * dt);
     camera.updateProjectionMatrix();
@@ -283,8 +318,13 @@ function frame(now: number): void {
 
   if (retro.syncSize()) {
     camera.aspect = retro.width / retro.height;
+    hud.resize(window.innerWidth, window.innerHeight);
+    // Portrait: shift the picture up so the ship sits above the tall cockpit console.
+    const shift = hud.viewShift;
+    if (shift > 0) camera.setViewOffset(retro.width, retro.height, 0, Math.round(shift * retro.height), retro.width, retro.height);
+    else camera.clearViewOffset();
     camera.updateProjectionMatrix();
-    hud.resize(Math.round((HUD_HEIGHT * window.innerWidth) / Math.max(1, window.innerHeight)), HUD_HEIGHT);
+    snapCamera();
   }
 
   acc = paused ? 0 : acc + dt;
@@ -320,6 +360,8 @@ function frame(now: number): void {
     best: bestDistance,
     zoneName: track.endless && zone >= 0 ? LEVELS[zone].name : '',
     zoneTime,
+    touch: touch.enabled,
+    pressed: touch.held,
     status: s.status,
     statusTime,
     runTime,

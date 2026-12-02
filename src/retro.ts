@@ -78,8 +78,11 @@ export class RetroRenderer {
 
   /** Matches the internal resolution to the window. Returns true if it changed. */
   syncSize(): boolean {
-    const h = Math.max(60, Math.round(retroSettings.pixelHeight));
-    const w = Math.max(80, Math.round((h * window.innerWidth) / Math.max(1, window.innerHeight)));
+    // pixelHeight sets the short side, so portrait phones get the same pixel density as landscape.
+    const px = Math.max(60, Math.round(retroSettings.pixelHeight));
+    const aspect = window.innerWidth / Math.max(1, window.innerHeight);
+    const w = aspect >= 1 ? Math.round(px * aspect) : px;
+    const h = aspect >= 1 ? px : Math.round(px / aspect);
     if (w === this.width && h === this.height) return false;
     this.width = w;
     this.height = h;
