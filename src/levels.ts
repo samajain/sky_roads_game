@@ -12,8 +12,14 @@ export interface LevelDef {
   name: string;
   backdrop: BackdropId;
   palette: LevelPalette;
-  /** Rows of 5 lanes; tile codes from TILE in track.ts. Row 0 is the start. */
+  /** Rows of 5 lanes; tile codes from TILE in track.ts. Row 0 is the start. Empty for the endless sector. */
   grid: number[][];
+  /** Difficulty: multiplies min/cruise/max speed (default 1). */
+  speed?: number;
+  /** Difficulty: multiplies tuning.crumbleDelay (default 1; lower = tiles drop sooner). */
+  crumble?: number;
+  /** Endless sector: the track is generated on the fly (endless.ts) and never ends. */
+  endless?: boolean;
 }
 
 const rep = (row: string, n: number): string[] => Array<string>(n).fill(row);
@@ -24,6 +30,7 @@ export const LEVELS: LevelDef[] = [
   {
     name: 'ORBIT STATION',
     backdrop: 'gasGiant',
+    speed: 1, crumble: 1,
     palette: { sky: 0x020208, tileA: 0x5a6ea0, tileB: 0x46588a, side: 0x24304e },
     grid: parse([
       ...rep('11111', 6), ...rep('01110', 4), ...rep('11111', 2),
@@ -39,6 +46,7 @@ export const LEVELS: LevelDef[] = [
   {
     name: 'NEBULA DRIFT',
     backdrop: 'nebula',
+    speed: 1.04, crumble: 0.95,
     palette: { sky: 0x0a0212, tileA: 0x9a4a8a, tileB: 0x7c3672, side: 0x3a1236 },
     grid: parse([
       ...rep('11111', 6),
@@ -56,6 +64,7 @@ export const LEVELS: LevelDef[] = [
   {
     name: 'PULSAR RUN',
     backdrop: 'pulsar',
+    speed: 1.08, crumble: 0.9,
     palette: { sky: 0x01060c, tileA: 0x2f8fa0, tileB: 0x237282, side: 0x0d3542 },
     grid: parse([
       ...rep('11111', 5),
@@ -72,6 +81,7 @@ export const LEVELS: LevelDef[] = [
   {
     name: 'SUPERNOVA',
     backdrop: 'supernova',
+    speed: 1.12, crumble: 0.85,
     palette: { sky: 0x0c0403, tileA: 0x3a6a8a, tileB: 0x2c5470, side: 0x12283a },
     grid: parse([
       ...rep('11111', 5),
@@ -88,6 +98,7 @@ export const LEVELS: LevelDef[] = [
   {
     name: 'EVENT HORIZON',
     backdrop: 'blackHole',
+    speed: 1.16, crumble: 0.8,
     palette: { sky: 0x000000, tileA: 0x6a6a7c, tileB: 0x525264, side: 0x24242e },
     grid: parse([
       ...rep('11111', 5),
@@ -106,6 +117,7 @@ export const LEVELS: LevelDef[] = [
   {
     name: 'GALACTIC CORE',
     backdrop: 'galaxy',
+    speed: 1.2, crumble: 0.8,
     palette: { sky: 0x04020c, tileA: 0x5a4aa0, tileB: 0x463a84, side: 0x1f1840 },
     grid: parse([
       ...rep('11111', 6), ...rep('01110', 4), ...rep('11111', 2),
@@ -124,5 +136,12 @@ export const LEVELS: LevelDef[] = [
       '11111', '11311', ...rep('00000', 4), ...rep('11111', 3),
       ...rep('55555', 3),
     ]),
+  },
+  {
+    name: 'INFINITY LOOP',
+    backdrop: 'gasGiant', // cycles through every backdrop as you go (see main.ts)
+    palette: { sky: 0x020208, tileA: 0x3a62c0, tileB: 0x2e50a4, side: 0x16285a },
+    grid: [],
+    endless: true,
   },
 ];

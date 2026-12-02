@@ -122,7 +122,7 @@ function stars(count: number, radius: number, size: number, seed: number, colors
     const s = Math.sqrt(1 - u * u);
     const rad = radius * (0.9 + r() * 0.1);
     pos.set([s * Math.cos(th) * rad, u * rad, s * Math.sin(th) * rad], i * 3);
-    c.setHex(colors[Math.floor(r() * colors.length)]).multiplyScalar(0.4 + r() * 0.6);
+    c.setHex(colors[Math.floor(r() * colors.length)]).multiplyScalar(0.55 + r() * 0.45);
     col.set([c.r, c.g, c.b], i * 3);
   }
   const g = new THREE.BufferGeometry();
@@ -136,9 +136,104 @@ function stars(count: number, radius: number, size: number, seed: number, colors
 
 function starLayers(seed: number): THREE.Group {
   const g = new THREE.Group();
-  g.add(stars(2600, 950, 1, seed));
-  g.add(stars(160, 950, 2, seed + 1));
+  g.add(stars(4200, 950, 1, seed));
+  g.add(stars(380, 950, 2, seed + 1));
+  g.add(stars(40, 950, 3, seed + 2, [0xffffff, 0x9fe8ff, 0xffe08a, 0xff9ad8]));
   return g;
+}
+
+const DOME_VERT = /* glsl */ `
+varying vec3 vDir;
+void main() {
+  vDir = position;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+}`;
+
+const DOME_FRAG = /* glsl */ `
+uniform vec3 base;
+uniform vec3 colA;
+uniform vec3 colB;
+uniform vec3 colC;
+uniform vec3 haze;
+uniform vec3 bandN;
+uniform float seed;
+uniform float strength;
+varying vec3 vDir;
+
+float hash(vec3 p) {
+  p = fract(p * 0.3183099 + 0.1);
+  p *= 17.0;
+  return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+}
+float noise(vec3 x) {
+  vec3 i = floor(x);
+  vec3 f = fract(x);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(hash(i), hash(i + vec3(1, 0, 0)), f.x), mix(hash(i + vec3(0, 1, 0)), hash(i + vec3(1, 1, 0)), f.x), f.y),
+             mix(mix(hash(i + vec3(0, 0, 1)), hash(i + vec3(1, 0, 1)), f.x), mix(hash(i + vec3(0, 1, 1)), hash(i + vec3(1, 1, 1)), f.x), f.y), f.z);
+}
+float fbm(vec3 p) {
+  float v = 0.0;
+  float a = 0.5;
+  for (int i = 0; i < 5; i++) {
+    v += a * noise(p);
+    p = p * 2.03 + 11.7;
+    a *= 0.5;
+  }
+  return v;
+}
+
+void main() {
+  vec3 d = normalize(vDir);
+  float band = exp(-pow(dot(d, normalize(bandN)) * 2.6, 2.0));
+  float n1 = fbm(d * 2.2 + seed);
+  float n2 = fbm(d * 4.5 - seed * 1.7 + n1 * 1.5);
+  float dust = smoothstep(0.5, 0.75, fbm(d * 8.0 + seed * 0.3 + n2));
+  vec3 col = base;
+  col += colA * pow(n1, 2.2) * 1.8 * (0.35 + band);
+  col += colB * smoothstep(0.42, 0.85, n2) * 1.3 * (0.2 + band);
+  col += colC * pow(n1 * n2 * 2.0, 4.0) * 1.6;
+  col *= 1.0 - 0.55 * dust * band;
+  // Haze toward the horizon so the fogged far end of the track blends in.
+  col = mix(haze, col * strength, smoothstep(-0.25, 0.1, d.y));
+  gl_FragColor = vec4(col, 1.0);
+}`;
+
+interface DomeOpts {
+  base: THREE.ColorRepresentation;
+  a: THREE.ColorRepresentation;
+  b: THREE.ColorRepresentation;
+  c: THREE.ColorRepresentation;
+  haze: THREE.ColorRepresentation;
+  band?: [number, number, number];
+  seed?: number;
+  strength?: number;
+}
+
+/** Procedural nebula sky: colored clouds concentrated along a milky band, with dark dust lanes. */
+function skyDome(o: DomeOpts): THREE.Mesh {
+  const m = new THREE.Mesh(
+    new THREE.SphereGeometry(990, 48, 24),
+    new THREE.ShaderMaterial({
+      uniforms: {
+        base: { value: new THREE.Color(o.base) },
+        colA: { value: new THREE.Color(o.a) },
+        colB: { value: new THREE.Color(o.b) },
+        colC: { value: new THREE.Color(o.c) },
+        haze: { value: new THREE.Color(o.haze) },
+        bandN: { value: new THREE.Vector3(...(o.band ?? [0.3, 1, 0.25])) },
+        seed: { value: o.seed ?? 1 },
+        strength: { value: o.strength ?? 1 },
+      },
+      vertexShader: DOME_VERT,
+      fragmentShader: DOME_FRAG,
+      side: THREE.BackSide,
+      depthWrite: false,
+      fog: false,
+    }),
+  );
+  m.renderOrder = -10;
+  return m;
 }
 
 /** Pixel-art planet surface: horizontal bands plus a few spots/craters. */
@@ -274,7 +369,7 @@ const easeOut = (t: number) => 1 - Math.pow(1 - t, 3);
 /** Ringed gas giant with a moon and a distant sun. */
 function gasGiant(): Backdrop {
   const g = new THREE.Group();
-  g.add(starLayers(11));
+  g.add(skyDome({ base: 0x02030c, a: 0x2438ff, b: 0xff4ab0, c: 0x40e8ff, haze: 0x020208, band: [0.5, 1, -0.3], seed: 3 }), starLayers(11));
 
   const sunPos = new THREE.Vector3(620, 340, -640);
   const sun = sprite(0xfff0c0, 260);
@@ -311,7 +406,7 @@ function gasGiant(): Backdrop {
 /** Colorful emission nebula with a small red planet. */
 function nebula(): Backdrop {
   const g = new THREE.Group();
-  g.add(starLayers(22));
+  g.add(skyDome({ base: 0x0c0218, a: 0xff2a8a, b: 0x8a2aff, c: 0x30e0ff, haze: 0x0a0212, band: [-0.3, 1, 0.4], seed: 7, strength: 0.85 }), starLayers(22));
   const r = rng(5);
   const colors = [0xff3ca0, 0x9a3cff, 0x3cc8ff, 0xff6a3c, 0x40ffc0];
   const clouds: THREE.Sprite[] = [];
@@ -359,12 +454,12 @@ void main() {
 /** Spinning neutron star sweeping two lighthouse beams; it flashes when a beam faces you. */
 function pulsar(): Backdrop {
   const g = new THREE.Group();
-  g.add(starLayers(33));
+  g.add(skyDome({ base: 0x010818, a: 0x1a5aff, b: 0x10ffc8, c: 0xa040ff, haze: 0x01060c, band: [0.8, 1, 0.1], seed: 13 }), starLayers(33));
   const pos = new THREE.Vector3(140, 200, -800);
 
-  const halo = sprite(0x3c8cff, 520, { map: ringTexture(0.75, 0.25), opacity: 0.35 });
+  const halo = sprite(0x3c8cff, 520, { map: ringTexture(0.75, 0.25), opacity: 0.6 });
   halo.position.copy(pos);
-  const nebula = sprite(0x2040a0, 900, { map: cloudTexture(77), opacity: 0.35 });
+  const nebula = sprite(0x3060ff, 900, { map: cloudTexture(77), opacity: 0.55 });
   nebula.position.copy(pos);
   g.add(nebula, halo);
 
@@ -428,13 +523,13 @@ function pulsar(): Backdrop {
 /** Exploding star: a flash, expanding shock shells and debris, looping every 10 s. */
 function supernova(): Backdrop {
   const g = new THREE.Group();
-  g.add(starLayers(44));
+  g.add(skyDome({ base: 0x0c0302, a: 0xff4418, b: 0xffb020, c: 0x2a90ff, haze: 0x0c0403, band: [-0.6, 1, 0.2], seed: 19, strength: 0.75 }), starLayers(44));
   const pos = new THREE.Vector3(-160, 210, -840);
 
   // older remnant clouds that stay between explosions
   const r = rng(9);
   for (let i = 0; i < 8; i++) {
-    const s = sprite(i % 2 ? 0xff5a2a : 0x3ca0ff, 260 + r() * 260, { map: cloudTexture(300 + i), opacity: 0.25 });
+    const s = sprite(i % 2 ? 0xff5a2a : 0x3ca0ff, 260 + r() * 260, { map: cloudTexture(300 + i), opacity: 0.3 });
     s.position.set(pos.x - 200 + r() * 400, pos.y - 150 + r() * 300, pos.z - 40);
     g.add(s);
   }
@@ -543,10 +638,10 @@ function diskMaterial(inner: number, outer: number, intensity: number, doppler: 
 /** Black hole: event horizon, tilted accretion disk, lensed halo and photon ring. */
 function blackHole(): Backdrop {
   const g = new THREE.Group();
-  g.add(starLayers(55));
+  g.add(skyDome({ base: 0x040108, a: 0x6a18ff, b: 0xff5a18, c: 0xff2a90, haze: 0x000000, band: [0.1, 1, 0.5], seed: 23, strength: 0.9 }), starLayers(55));
   const pos = new THREE.Vector3(40, 200, -820);
 
-  const glow = sprite(0xff6a20, 1000, { opacity: 0.22 });
+  const glow = sprite(0xff6a20, 1000, { opacity: 0.35 });
   glow.position.copy(pos);
   g.add(glow);
 
@@ -579,7 +674,7 @@ function blackHole(): Backdrop {
 /** Spiral galaxy with a glowing core and an orbiting binary star. */
 function galaxy(): Backdrop {
   const g = new THREE.Group();
-  g.add(stars(1800, 950, 1, 66));
+  g.add(skyDome({ base: 0x05020f, a: 0xc030ff, b: 0x3070ff, c: 0xffc050, haze: 0x04020c, band: [0.4, 1, -0.5], seed: 29, strength: 1.1 }), stars(2600, 950, 1, 66), stars(200, 950, 2, 67));
   const pos = new THREE.Vector3(-120, 230, -850);
   const r = rng(12);
 
@@ -599,7 +694,7 @@ function galaxy(): Backdrop {
     gp.set([Math.cos(theta) * rad, y, Math.sin(theta) * rad], i * 3);
     c.copy(core).lerp(arm, Math.min(1, d * 1.3));
     if (r() < 0.05 && d > 0.3) c.copy(pink);
-    c.multiplyScalar(0.5 + r() * 0.5);
+    c.multiplyScalar(0.7 + r() * 0.5);
     gc.set([c.r, c.g, c.b], i * 3);
   }
   const geo = new THREE.BufferGeometry();
@@ -615,7 +710,7 @@ function galaxy(): Backdrop {
   tilt.add(disc);
   g.add(tilt);
 
-  const halo = sprite(0x6a80ff, 900, { opacity: 0.18 });
+  const halo = sprite(0x8a6aff, 900, { opacity: 0.3 });
   halo.position.copy(pos);
   const bulge = sprite(0xffe0a0, 220);
   bulge.position.copy(pos);

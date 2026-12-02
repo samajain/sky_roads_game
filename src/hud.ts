@@ -1,4 +1,4 @@
-// HUD: a low-res canvas (same pixel grid as the 3D view) with a retro cockpit dashboard,
+// HUD: a low-res canvas with a retro spaceship cockpit (canopy frame, console, CRT screens, gauges),
 // pixel-font messages, and a DOM debug panel (toggle with H) with live tuning sliders.
 import { DEFAULT_TUNING, tuning } from './physics';
 import { DEFAULT_RETRO, retroSettings } from './retro';
@@ -56,6 +56,14 @@ export interface HudData {
   y: number;
   z: number;
   vy: number;
+  muted: boolean;
+  paused: boolean;
+  flash: number; // 0..1 white overlay (end of a warp)
+  endless: boolean; // endless sector: show distance instead of progress
+  distance: number; // world units travelled
+  best: number; // best endless distance this session
+  zoneName: string; // endless: current backdrop zone
+  zoneTime: number; // endless: seconds since entering the zone
 }
 
 // Cockpit colors
@@ -67,7 +75,6 @@ const SCREEN = '#03100c';
 const PHOSPHOR = '#5cff9a';
 const PHOS_DIM = '#1f6a40';
 const AMBER = '#ffb43c';
-const DIM = '#5a6a8a';
 const CYCLE = ['#ff3cdc', '#ffdc3c', '#3cffdc', '#3c8cff', '#ff8c3c'];
 const LED_COLORS = ['#ff3c3c', '#ffdc3c', '#3cff6a', '#3cc8ff', '#ff3cdc'];
 
@@ -102,6 +109,8 @@ export class Hud {
   private readonly debug: HTMLDivElement;
   private readonly readout: HTMLPreElement;
   private readonly sliderEls: { def: SliderDef; input: HTMLInputElement; value: HTMLElement }[] = [];
+  private readonly frame = document.createElement('canvas');
+  private layout: Layout | null = null;
 
   constructor(root: HTMLElement) {
     this.canvas = document.createElement('canvas');
@@ -150,6 +159,7 @@ export class Hud {
     this.canvas.width = w;
     this.canvas.height = h;
     this.ctx.imageSmoothingEnabled = false;
+    this.buildFrame(w, h);
   }
 
   toggleDebug(): void {
@@ -169,12 +179,17 @@ export class Hud {
     const H = this.canvas.height;
     g.clearRect(0, 0, W, H);
 
-    this.drawDashboard(d, W, H);
+    if (!this.layout) return;
+    this.drawCockpit(d, W);
     this.drawMessages(d, W, H);
 
-    if (d.attempt > 1 && d.status === 'playing') drawText(g, `TRY ${d.attempt}`, 4, 4, { color: DIM, shadow: '#000' });
     if (d.level === 1 && d.attempt === 1 && d.runTime < 7 && d.status === 'playing') {
-      drawText(g, 'A/D STEER  W/S SPEED  SPACE JUMP  R RETRY  H DEBUG', W / 2, 4, { align: 'center', color: '#c8d0ff', shadow: '#000' });
+      drawText(g, 'A/D STEER  W/S SPEED  SPACE JUMP  P PAUSE  R RETRY  M SOUND  H DEBUG', W / 2, 24, { align: 'center', color: '#c8d0ff', shadow: '#000' });
+    }
+
+    if (d.flash > 0) {
+      g.fillStyle = `rgba(255,255,255,${d.flash})`;
+      g.fillRect(0, 0, W, H);
     }
 
     if (!this.debug.classList.contains('hidden')) {
@@ -189,99 +204,284 @@ export class Hud {
     }
   }
 
-  // ---- dashboard ----
+  // ---- cockpit ----
 
-  private bevelBox(x: number, y: number, w: number, h: number): void {
-    const g = this.ctx;
-    g.fillStyle = PANEL_LO;
-    g.fillRect(x, y, w, h);
-    g.fillStyle = PANEL_HI;
-    g.fillRect(x, y + h - 1, w, 1);
-    g.fillRect(x + w - 1, y, 1, h);
-    g.fillStyle = SCREEN;
-    g.fillRect(x + 1, y + 1, w - 2, h - 2);
+  /** Y of the dashboard's top edge at column x: a flat center console with wings rising to the sides. */
+  private dashTop(x: number, W: number, H: number): number {
+    const u = Math.abs((2 * (x + 0.5)) / W - 1);
+    const c = 0.34;
+    return u < c ? H - 44 : H - 44 - Math.round(((u - c) / (1 - c)) * 32);
   }
 
-  private drawDashboard(d: HudData, W: number, H: number): void {
-    const g = this.ctx;
-    const DH = 30;
-    const y0 = H - DH;
+  /** Builds the static cockpit frame (canopy bar, pillars, dashboard shell) and the layout. */
+  private buildFrame(W: number, H: number): void {
+    this.frame.width = W;
+    this.frame.height = H;
+    const g = this.frame.getContext('2d')!;
+    g.clearRect(0, 0, W, H);
+    const topBar = 9;
+    const barBottom = (x: number) => {
+      const u = (2 * (x + 0.5)) / W - 1;
+      return topBar + Math.round(8 * u * u);
+    };
+    const pillarEnd = this.dashTop(0, W, H);
+    const pillarEdge = (y: number) => Math.round(46 - (34 * y) / pillarEnd);
 
-    // panel body with a bevelled top edge and a center "hood" bump
-    g.fillStyle = PANEL;
-    g.fillRect(0, y0, W, DH);
-    const hoodW = Math.min(180, W * 0.42);
-    const hx = Math.round(W / 2 - hoodW / 2);
-    g.fillRect(hx, y0 - 4, hoodW, 4);
-    g.fillStyle = PANEL_HI;
-    g.fillRect(0, y0, hx, 1);
-    g.fillRect(hx + hoodW, y0, W - hx - hoodW, 1);
-    g.fillRect(hx, y0 - 4, hoodW, 1);
-    g.fillRect(hx, y0 - 4, 1, 4);
-    g.fillStyle = PANEL_MID;
-    g.fillRect(0, y0 + 1, W, 1);
-    g.fillRect(hx + hoodW - 1, y0 - 4, 1, 4);
-    // rivets
-    g.fillStyle = PANEL_LO;
-    for (let x = 3; x < W; x += Math.max(24, Math.floor(W / 16))) {
-      g.fillRect(x, H - 3, 1, 1);
+    // Window pillars (diagonal struts down each side)
+    for (let y = 0; y < pillarEnd; y++) {
+      const e = pillarEdge(y);
+      g.fillStyle = HULL;
+      g.fillRect(0, y, e, 1);
+      g.fillRect(W - e, y, e, 1);
+      g.fillStyle = HULL_HI;
+      g.fillRect(e - 1, y, 1, 1);
+      g.fillRect(W - e, y, 1, 1);
+      g.fillStyle = HULL_MID;
+      g.fillRect(e - 4, y, 2, 1);
+      g.fillRect(W - e + 2, y, 2, 1);
+    }
+    // Canopy top bar
+    for (let x = 0; x < W; x++) {
+      const yb = barBottom(x);
+      g.fillStyle = HULL;
+      g.fillRect(x, 0, 1, yb);
+      g.fillStyle = HULL_HI;
+      g.fillRect(x, yb, 1, 1);
+      g.fillStyle = HULL_LO;
+      g.fillRect(x, yb + 1, 1, 1);
+    }
+    // Rivets on the frame
+    g.fillStyle = HULL_LO;
+    for (let x = 8; x < W; x += 16) g.fillRect(x, 2, 1, 1);
+    for (let y = 22; y < pillarEnd - 6; y += 16) {
+      const e = pillarEdge(y);
+      g.fillRect(Math.round(e / 2) - 2, y, 1, 1);
+      g.fillRect(W - Math.round(e / 2) + 1, y, 1, 1);
+    }
+    // Faint canopy glass glints
+    g.fillStyle = 'rgba(200,230,255,0.07)';
+    for (let i = 0; i < 26; i++) {
+      g.fillRect(58 + i, 22 + i * 2, 1, 2);
+      g.fillRect(66 + i, 22 + i * 2, 1, 2);
     }
 
-    const boxW = Math.max(84, Math.min(110, Math.floor(W * 0.26)));
+    // Dashboard shell
+    for (let x = 0; x < W; x++) {
+      const t = this.dashTop(x, W, H);
+      g.fillStyle = HULL;
+      g.fillRect(x, t, 1, H - t);
+      g.fillStyle = HULL_HI;
+      g.fillRect(x, t, 1, 1);
+      g.fillStyle = HULL_MID;
+      g.fillRect(x, t + 1, 1, 2);
+      g.fillStyle = HULL_LO;
+      g.fillRect(x, H - 1, 1, 1);
+    }
+    // Hazard stripes on the console lip
+    const lipL = Math.round(W * 0.33);
+    const lipR = W - lipL;
+    for (let x = lipL + 2; x < lipR - 2; x++) {
+      g.fillStyle = Math.floor((x - lipL) / 3) % 2 ? '#e8c020' : '#141414';
+      if (x - lipL < 22 || lipR - x < 22) g.fillRect(x, H - 42, 1, 2);
+    }
 
-    // --- left: speed gauge
-    const lx = 4;
-    this.bevelBox(lx, y0 + 4, boxW, DH - 8);
+    const full = W >= 430;
+    const sw = Math.max(76, Math.min(104, Math.floor(W * 0.19)));
+    const sideX = full ? 62 : 4;
+    const left: Rect = { x: sideX, y: H - 38, w: sw, h: 33 };
+    const right: Rect = { x: W - sideX - sw, y: H - 38, w: sw, h: 33 };
+    const center: Rect = { x: left.x + sw + 8, y: H - 38, w: right.x - 8 - (left.x + sw + 8), h: 33 };
+    const speedDial = { x: 31, y: H - 26, r: 18 };
+    const radar = { x: W - 32, y: H - 26, r: 18 };
+
+    // Screen and gauge bezels
+    const bezel = (r: Rect) => {
+      g.fillStyle = HULL_LO;
+      g.fillRect(r.x - 2, r.y - 2, r.w + 4, r.h + 4);
+      g.fillStyle = HULL_HI;
+      g.fillRect(r.x - 2, r.y + r.h + 1, r.w + 4, 1);
+      g.fillRect(r.x + r.w + 1, r.y - 2, 1, r.h + 4);
+    };
+    bezel(left);
+    bezel(right);
+    if (center.w > 30) bezel(center);
+    if (full) {
+      for (const d of [speedDial, radar]) {
+        disc(g, d.x, d.y, d.r + 3, HULL_LO);
+        disc(g, d.x, d.y, d.r + 2, HULL_MID);
+        disc(g, d.x, d.y, d.r, HULL_LO);
+      }
+    }
+
+    // Rows of switches/LEDs that follow the sloped wings
+    const leds: Layout['leds'] = [];
+    const ledRow = (x0: number, x1: number) => {
+      for (let x = x0; x < x1; x += 6) {
+        const y = Math.max(this.dashTop(x, W, H), this.dashTop(x + 4, W, H)) + 4;
+        if (y > H - 46) continue;
+        g.fillStyle = HULL_LO;
+        g.fillRect(x - 1, y - 1, 6, 5);
+        leds.push({ x, y, c: LED_COLORS[Math.floor(hash(x) * LED_COLORS.length)], phase: hash(x + 7) });
+      }
+    };
+    if (full) {
+      ledRow(left.x, left.x + left.w - 6);
+      ledRow(right.x + 6, right.x + right.w);
+    }
+    this.layout = { full, speedDial, radar, left, center, right, leds, topBar };
+  }
+
+  /** CRT background: dark green glass. Scanlines are added by crtFinish(). */
+  private crt(r: Rect): void {
+    const g = this.ctx;
+    g.fillStyle = SCREEN;
+    g.fillRect(r.x, r.y, r.w, r.h);
+  }
+
+  private crtFinish(r: Rect): void {
+    const g = this.ctx;
+    g.fillStyle = 'rgba(0,0,0,0.35)';
+    for (let y = r.y + 1; y < r.y + r.h; y += 2) g.fillRect(r.x, y, r.w, 1);
+    g.fillStyle = 'rgba(160,255,200,0.10)';
+    g.fillRect(r.x, r.y, r.w, 1);
+  }
+
+  private drawCockpit(d: HudData, W: number): void {
+    const g = this.ctx;
+    const L = this.layout!;
+    g.drawImage(this.frame, 0, 0);
     const total = d.speed + d.boost;
     const frac = Math.min(1, total / Math.max(1, tuning.maxSpeed + tuning.boostAdd));
-    drawText(g, 'SPD', lx + 4, y0 + 7, { color: DIM });
-    const segs = Math.floor((boxW - 30) / 4);
+
+    // Canopy bar readout
+    let title = `SECTOR ${d.level}/${d.levelCount}  ${d.levelName}`;
+    while (textWidth(title) > W - 120 && title.length > 3) title = title.slice(0, -1);
+    drawText(g, title, W / 2, 1, { align: 'center', color: AMBER });
+
+    // LEDs blink at their own rates
+    for (const l of L.leds) {
+      const on = Math.sin(d.time * (1.5 + l.phase * 5) + l.phase * 20) > 0.2;
+      g.fillStyle = on ? l.c : '#22222e';
+      g.fillRect(l.x, l.y, 4, 3);
+    }
+
+    // --- speed dial
+    if (L.full) {
+      const { x, y, r } = L.speedDial;
+      const a0 = Math.PI * 0.75;
+      const a1 = Math.PI * 2.25;
+      for (let i = 0; i <= 10; i++) {
+        const a = a0 + ((a1 - a0) * i) / 10;
+        g.fillStyle = i >= 8 ? '#ff4030' : '#c8d0ff';
+        g.fillRect(Math.round(x + Math.cos(a) * (r - 2)), Math.round(y + Math.sin(a) * (r - 2)), 1, 1);
+      }
+      const a = a0 + (a1 - a0) * frac;
+      line(g, x, y, Math.round(x + Math.cos(a) * (r - 4)), Math.round(y + Math.sin(a) * (r - 4)), d.boost > 1 ? '#9aff6a' : '#ff5a3c');
+      disc(g, x, y, 2, '#c8d0ff');
+    }
+
+    // --- left screen: speed + altitude
+    const ls = L.left;
+    this.crt(ls);
+    const segs = Math.floor((ls.w - 24) / 3);
     const lit = Math.round(frac * segs);
+    drawText(g, 'SPD', ls.x + 3, ls.y + 3, { color: PHOS_DIM });
     for (let i = 0; i < segs; i++) {
       const f = i / segs;
-      const on = i < lit;
-      g.fillStyle = on ? (f < 0.55 ? '#3cdc3c' : f < 0.8 ? '#f0dc28' : '#f03c28') : '#16221a';
-      g.fillRect(lx + 25 + i * 4, y0 + 7, 3, 7);
+      g.fillStyle = i < lit ? (f < 0.55 ? PHOSPHOR : f < 0.8 ? '#f0dc28' : '#ff4a30') : '#0c2a1a';
+      g.fillRect(ls.x + 22 + i * 3, ls.y + 3, 2, 7);
     }
-    drawText(g, String(Math.round(total * 10)).padStart(3, '0'), lx + 4, y0 + 16, { color: d.boost > 1 ? '#9aff6a' : '#ffffff' });
-    drawText(g, 'KM/H', lx + 26, y0 + 16, { color: DIM });
-    if (d.boost > 1 && Math.floor(d.time * 6) % 2 === 0) drawText(g, 'BOOST', lx + boxW - 4, y0 + 16, { align: 'right', color: '#9aff6a' });
+    drawText(g, String(Math.round(total * 10)).padStart(3, '0'), ls.x + 3, ls.y + 13, { color: d.boost > 1 ? '#c8ff6a' : PHOSPHOR });
+    drawText(g, 'KM/H', ls.x + 23, ls.y + 13, { color: PHOS_DIM });
+    if (d.boost > 1 && Math.floor(d.time * 6) % 2 === 0) drawText(g, 'BST', ls.x + ls.w - 3, ls.y + 13, { align: 'right', color: '#c8ff6a' });
+    drawText(g, 'ALT', ls.x + 3, ls.y + 23, { color: PHOS_DIM });
+    const alt = Math.max(0, Math.min(1, d.y / 8));
+    g.fillStyle = '#0c2a1a';
+    g.fillRect(ls.x + 22, ls.y + 25, ls.w - 26, 3);
+    g.fillStyle = PHOSPHOR;
+    g.fillRect(ls.x + 22, ls.y + 25, Math.round((ls.w - 26) * alt), 3);
+    this.crtFinish(ls);
 
-    // --- right: time + indicator lights
-    const rx = W - 4 - boxW;
-    this.bevelBox(rx, y0 + 4, boxW, DH - 8);
-    drawText(g, 'TIME', rx + 4, y0 + 7, { color: DIM });
-    drawText(g, d.runTime.toFixed(2).padStart(6, '0'), rx + boxW - 4, y0 + 7, { align: 'right', color: '#ffffff' });
-    const light = (x: number, label: string, on: boolean, color: string) => {
-      g.fillStyle = on ? color : '#202030';
-      g.fillRect(x, y0 + 16, 5, 7);
-      drawText(g, label, x + 8, y0 + 16, { color: on ? '#ffffff' : DIM });
-    };
-    light(rx + 4, 'JMP', d.grounded && d.status === 'playing', '#3cdc3c');
-    light(rx + 4 + Math.floor(boxW / 2), 'BST', d.boost > 1, '#9aff6a');
-
-    // --- center: sector + progress
-    const cx = lx + boxW + 4;
-    const cw = rx - 4 - cx;
-    if (cw > 40) {
-      this.bevelBox(cx, y0 + 4, cw, DH - 8);
-      let label = `${d.level}/${d.levelCount} ${d.levelName}`;
-      while (textWidth(label) > cw - 8 && label.length > 3) label = label.slice(0, -1);
-      drawText(g, label, cx + cw / 2, y0 + 7, { align: 'center', color: '#8cdcff' });
-      const bx = cx + 4;
-      const bw = cw - 8;
-      g.fillStyle = '#122030';
-      g.fillRect(bx, y0 + 17, bw, 5);
+    // --- center screen: nav progress + oscilloscope
+    const cs = L.center;
+    if (cs.w > 30) {
+      this.crt(cs);
+      const pct = Math.round(Math.min(1, Math.max(0, d.progress)) * 100);
+      drawText(g, d.endless ? 'DIST' : 'NAV', cs.x + 3, cs.y + 3, { color: PHOS_DIM });
+      drawText(g, d.endless ? `${Math.floor(d.distance)} M` : `${pct}%`, cs.x + cs.w - 3, cs.y + 3, { align: 'right', color: PHOSPHOR });
+      const bx = cs.x + 3;
+      const bw = cs.w - 6;
+      g.fillStyle = '#0c2a1a';
+      g.fillRect(bx, cs.y + 12, bw, 4);
       const fill = Math.round(bw * Math.min(1, Math.max(0, d.progress)));
       for (let x = 0; x < fill; x += 3) {
-        g.fillStyle = x % 6 === 0 ? '#38c8f0' : '#2a9ac0';
-        g.fillRect(bx + x, y0 + 17, Math.min(2, fill - x), 5);
+        g.fillStyle = PHOSPHOR;
+        g.fillRect(bx + x, cs.y + 12, Math.min(2, fill - x), 4);
       }
-      // ship marker + finish flag
       g.fillStyle = '#ffffff';
-      g.fillRect(bx + Math.min(bw - 2, fill), y0 + 16, 2, 7);
-      g.fillStyle = (Math.floor(d.time * 4) % 2) ? '#ffffff' : '#000000';
-      g.fillRect(bx + bw - 2, y0 + 15, 2, 2);
+      g.fillRect(bx + Math.min(bw - 1, fill), cs.y + 11, 1, 6);
+      g.fillStyle = Math.floor(d.time * 4) % 2 ? '#ffffff' : AMBER;
+      g.fillRect(bx + bw - 2, cs.y + 10, 2, 2);
+      // oscilloscope trace: amplitude follows speed, wobble follows vertical motion
+      const midY = cs.y + 25;
+      const amp = 1 + frac * 4 + Math.min(3, Math.abs(d.vy) * 0.2);
+      g.fillStyle = PHOS_DIM;
+      g.fillRect(bx, midY, bw, 1);
+      g.fillStyle = d.status === 'crashed' ? '#ff4a30' : PHOSPHOR;
+      let prev = midY;
+      for (let x = 0; x < bw; x++) {
+        const t = x / bw;
+        const v =
+          d.status === 'crashed'
+            ? (hash(x + Math.floor(d.time * 30)) - 0.5) * 10
+            : Math.sin(t * 22 + d.time * 9) * amp * 0.7 + Math.sin(t * 57 - d.time * 14) * amp * 0.3;
+        const y = Math.round(midY + v);
+        g.fillRect(bx + x, Math.min(prev, y), 1, Math.abs(y - prev) + 1);
+        prev = y;
+      }
+      this.crtFinish(cs);
+    }
+
+    // --- right screen: time, tries, status lights
+    const rs = L.right;
+    this.crt(rs);
+    drawText(g, 'TIME', rs.x + 3, rs.y + 3, { color: PHOS_DIM });
+    drawText(g, d.runTime.toFixed(2).padStart(6, '0'), rs.x + rs.w - 3, rs.y + 3, { align: 'right', color: PHOSPHOR });
+    drawText(g, 'TRY', rs.x + 3, rs.y + 13, { color: PHOS_DIM });
+    drawText(g, String(d.attempt).padStart(2, '0'), rs.x + rs.w - 3, rs.y + 13, { align: 'right', color: PHOSPHOR });
+    const light = (x: number, label: string, on: boolean, color: string) => {
+      g.fillStyle = on ? color : '#0c2a1a';
+      g.fillRect(x, rs.y + 24, 3, 5);
+      drawText(g, label, x + 5, rs.y + 23, { color: on ? PHOSPHOR : PHOS_DIM });
+    };
+    const third = Math.floor((rs.w - 6) / 3);
+    light(rs.x + 3, 'JMP', d.grounded && d.status === 'playing', PHOSPHOR);
+    light(rs.x + 3 + third, 'BST', d.boost > 1, '#c8ff6a');
+    light(rs.x + 3 + third * 2, 'SND', !d.muted, AMBER);
+    this.crtFinish(rs);
+
+    // --- radar: sweep line, blips light up as the sweep passes
+    if (L.full) {
+      const { x, y, r } = L.radar;
+      disc(g, x, y, r, '#03140c');
+      g.fillStyle = PHOS_DIM;
+      g.fillRect(x - r + 2, y, 2 * r - 3, 1);
+      g.fillRect(x, y - r + 2, 1, 2 * r - 3);
+      ring(g, x, y, Math.round(r * 0.55), PHOS_DIM);
+      const sweep = (d.time * 2.2) % (Math.PI * 2);
+      line(g, x, y, Math.round(x + Math.cos(sweep) * (r - 1)), Math.round(y + Math.sin(sweep) * (r - 1)), PHOSPHOR);
+      for (let i = 0; i < 5; i++) {
+        const ba = hash(i * 3 + d.level) * Math.PI * 2;
+        const br = 4 + hash(i * 5 + d.level) * (r - 6);
+        let since = sweep - ba;
+        if (since < 0) since += Math.PI * 2;
+        if (since < 2.5) {
+          g.fillStyle = since < 0.8 ? '#c8ffd8' : PHOS_DIM;
+          g.fillRect(Math.round(x + Math.cos(ba) * br), Math.round(y + Math.sin(ba) * br), 2, 2);
+        }
+      }
+      g.fillStyle = AMBER;
+      g.fillRect(x - 1, y - 1, 2, 2);
     }
   }
 
@@ -294,19 +494,90 @@ export class Hud {
     const blink = Math.floor(d.time * 3) % 2 === 0;
     const big = Math.max(2, Math.floor(H / 80));
 
+    if (d.paused) {
+      // game time is frozen, so animate from the wall clock
+      const now = performance.now() / 1000;
+      const cycle = CYCLE[Math.floor(now * 10) % CYCLE.length];
+      const blink = Math.floor(now * 3) % 2 === 0;
+      g.fillStyle = 'rgba(0,0,0,0.45)';
+      g.fillRect(0, cy - 8, W, 9 * big + 34);
+      drawText(g, 'PAUSED', W / 2, cy, { align: 'center', scale: big, color: cycle, shadow: '#000' });
+      if (blink) drawText(g, 'PRESS P OR ESC TO RESUME', W / 2, cy + 9 * big + 6, { align: 'center', color: '#ffdc3c', shadow: '#000' });
+      return;
+    }
+    if (d.endless && (d.status === 'crashed' || d.status === 'fell')) {
+      drawText(g, 'GAME OVER', W / 2, cy, { align: 'center', scale: big, color: blink ? '#ff3c28' : '#ffa028', shadow: '#000' });
+      drawText(g, `DISTANCE ${Math.floor(d.distance)} M`, W / 2, cy + 9 * big, { align: 'center', color: '#ffffff', shadow: '#000' });
+      const record = d.distance >= d.best - 0.5;
+      drawText(g, record ? 'NEW BEST!' : `BEST ${Math.floor(d.best)} M`, W / 2, cy + 9 * big + 10, { align: 'center', color: record ? cycle : '#ffdc3c', shadow: '#000' });
+      return;
+    }
+    if (d.endless && d.status === 'playing' && d.zoneTime < 2.5 && blink) {
+      drawText(g, `ENTERING ${d.zoneName}`, W / 2, cy - 14, { align: 'center', color: '#8cdcff', shadow: '#000' });
+    }
     if (d.status === 'crashed') {
       drawText(g, 'CRASHED', W / 2, cy, { align: 'center', scale: big, color: blink ? '#ff3c28' : '#ffa028', shadow: '#000' });
     } else if (d.status === 'won') {
       const last = d.level === d.levelCount;
       drawText(g, last ? 'ALL SECTORS CLEAR!' : 'SECTOR CLEAR!', W / 2, cy, { align: 'center', scale: big, color: cycle, shadow: '#000' });
       drawText(g, `TIME ${d.runTime.toFixed(2)}   TRIES ${d.attempt}`, W / 2, cy + 9 * big, { align: 'center', color: '#ffffff', shadow: '#000' });
-      if (d.statusTime > 0.6 && blink)
-        drawText(g, last ? 'PRESS SPACE TO FLY AGAIN' : 'PRESS SPACE FOR NEXT SECTOR', W / 2, cy + 9 * big + 12, { align: 'center', color: '#ffdc3c', shadow: '#000' });
+      if (d.speed >= 0.5) {
+        if (blink) drawText(g, 'BRAKE (S) TO DOCK - OR FLY ON TO WARP!', W / 2, cy + 9 * big + 12, { align: 'center', color: '#ffdc3c', shadow: '#000' });
+      } else if (d.statusTime > 0.6 && blink) {
+        drawText(g, 'DOCKED.', W / 2, cy + 9 * big + 12, { align: 'center', color: '#3cffdc', shadow: '#000' });
+        drawText(g, last ? 'PRESS SPACE TO FLY AGAIN' : 'PRESS SPACE FOR NEXT SECTOR', W / 2, cy + 9 * big + 22, { align: 'center', color: '#ffdc3c', shadow: '#000' });
+      }
+    } else if (d.status === 'warp') {
+      drawText(g, 'WARP DRIVE ENGAGED!', W / 2, cy, { align: 'center', scale: big, color: cycle, shadow: '#000' });
+      const next = (d.level % d.levelCount) + 1;
+      drawText(g, `JUMPING TO SECTOR ${next}`, W / 2, cy + 9 * big, { align: 'center', color: '#ffffff', shadow: '#000' });
     } else if (d.attempt === 1 && d.runTime < 2.4) {
       drawText(g, `SECTOR ${d.level}`, W / 2, cy, { align: 'center', scale: big, color: cycle, shadow: '#000' });
       drawText(g, d.levelName, W / 2, cy + 9 * big, { align: 'center', scale: Math.max(1, big - 1), color: '#ffffff', shadow: '#000' });
     } else if (d.runTime < 0.8) {
       drawText(g, 'GO!', W / 2, cy, { align: 'center', scale: big, color: cycle, shadow: '#000' });
+    }
+  }
+}
+
+/** Filled pixel circle. */
+function disc(g: CanvasRenderingContext2D, cx: number, cy: number, r: number, color: string): void {
+  g.fillStyle = color;
+  for (let dy = -r; dy <= r; dy++) {
+    const half = Math.floor(Math.sqrt(r * r - dy * dy) + 0.35);
+    g.fillRect(cx - half, cy + dy, half * 2 + 1, 1);
+  }
+}
+
+/** 1-pixel circle outline. */
+function ring(g: CanvasRenderingContext2D, cx: number, cy: number, r: number, color: string): void {
+  g.fillStyle = color;
+  const n = Math.max(12, Math.round(r * 6));
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI * 2;
+    g.fillRect(Math.round(cx + Math.cos(a) * r), Math.round(cy + Math.sin(a) * r), 1, 1);
+  }
+}
+
+/** Bresenham line. */
+function line(g: CanvasRenderingContext2D, x0: number, y0: number, x1: number, y1: number, color: string): void {
+  g.fillStyle = color;
+  const dx = Math.abs(x1 - x0);
+  const dy = -Math.abs(y1 - y0);
+  const sx = x0 < x1 ? 1 : -1;
+  const sy = y0 < y1 ? 1 : -1;
+  let err = dx + dy;
+  for (;;) {
+    g.fillRect(x0, y0, 1, 1);
+    if (x0 === x1 && y0 === y1) break;
+    const e2 = 2 * err;
+    if (e2 >= dy) {
+      err += dy;
+      x0 += sx;
+    }
+    if (e2 <= dx) {
+      err += dx;
+      y0 += sy;
     }
   }
 }

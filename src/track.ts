@@ -1,7 +1,11 @@
-// Track: tile codes, tile meshes (pixel-art textures), tile queries and crumbling-tile state.
+// Track: tile codes, tile meshes (pixel-art textures), tile queries, crumbling-tile state and endless streaming.
 import * as THREE from 'three';
 import type { AABB } from './physics';
 import type { LevelDef, LevelPalette } from './levels';
+import { EndlessGenerator } from './endless';
+
+const STREAM_AHEAD = 70; // endless: rows generated ahead of the ship (beyond the fog)
+const STREAM_BEHIND = 8; // endless: rows kept behind the ship
 
 /** Tile codes used in level grids (see levels.ts). */
 export const TILE = {
@@ -76,13 +80,24 @@ function topTexture(type: number, variant: number, p: LevelPalette, row: number)
     g.fillRect(1, 1, 1, TEX_H - 2);
   };
 
+  /** Polished-metal glint: two stepped pixel diagonals (texels are square on the tile). */
+  const shine = (alpha: number) => {
+    for (let i = 0; i < 11; i++) {
+      px(2 + i, 20 - i, `rgba(255,255,255,${alpha})`);
+      px(2 + i, 23 - i, `rgba(255,255,255,${alpha * 0.55})`);
+    }
+  };
+
   if (type === TILE.NORMAL) {
     const base = variant ? p.tileB : p.tileA;
-    g.fillStyle = srgb(base);
-    g.fillRect(0, 0, TEX_W, TEX_H);
+    // Smooth-but-retro shading: a 5-step color ramp, lighter down the middle (VGA-style banding).
+    for (let x = 0; x < TEX_W; x++) {
+      const k = 1 - Math.abs(x + 0.5 - TEX_W / 2) / (TEX_W / 2);
+      g.fillStyle = srgb(base, 0.84 + 0.06 * Math.round(k * 4));
+      g.fillRect(x, 0, 1, TEX_H);
+    }
     border(base);
-    // rivets
-    for (const [x, y] of [[3, 3], [12, 3], [3, 28], [12, 28]]) px(x, y, srgb(base, 0.6));
+    shine(0.22);
   } else {
     const s = SPECIAL[type];
     const ink = srgb(s.ink);
@@ -97,6 +112,7 @@ function topTexture(type: number, variant: number, p: LevelPalette, row: number)
           g.fillRect(12 - i, y0 + i, 2, 2);
         }
       border(s.base);
+      shine(0.15);
     } else if (type === TILE.LAUNCH) {
       for (let y = 0; y < TEX_H; y++)
         for (let x = 0; x < TEX_W; x++) {
@@ -105,6 +121,7 @@ function topTexture(type: number, variant: number, p: LevelPalette, row: number)
           else if (Math.floor(d) === 3 || Math.floor(d) === 6) px(x, y, ink);
         }
       border(s.base);
+      shine(0.15);
     } else if (type === TILE.CRUMBLE) {
       // jagged cracks, seeded by row so neighbours differ
       let seed = row * 7 + 3;
@@ -141,28 +158,65 @@ const tileGeometry = new THREE.BoxGeometry(LANE_W * 0.97, TILE_THICK, TILE_LEN *
 export class Track {
   readonly group = new THREE.Group();
   readonly grid: (Tile | null)[][] = [];
+  /** Number of rows (Infinity for the endless sector). */
   readonly rows: number;
-  /** Distance (world units) from the start line to the first goal row. */
+  /** Distance (world units) from the start line to the first goal row (Infinity when endless). */
   readonly finishDistance: number;
+  readonly endless: boolean;
 
   private readonly palette: LevelPalette;
   private materials = new Map<string, THREE.Material[]>();
   private crumbles: Tile[] = [];
+  private gen: EndlessGenerator | null = null;
+  private pruned = 0; // rows below this index have been removed (endless)
 
   constructor(level: LevelDef) {
     this.palette = level.palette;
+    this.endless = !!level.endless;
+    if (this.endless) {
+      this.rows = Infinity;
+      this.finishDistance = Infinity;
+      this.startEndless();
+      return;
+    }
     const grid = level.grid;
     this.rows = grid.length;
     const goalRow = grid.findIndex((r) => r.includes(TILE.GOAL));
     this.finishDistance = (goalRow >= 0 ? goalRow : this.rows) * TILE_LEN;
+    for (const row of grid) this.addRow(row);
+  }
 
-    for (let row = 0; row < grid.length; row++) {
-      const line: (Tile | null)[] = [];
-      for (let lane = 0; lane < LANES; lane++) {
-        const type = (grid[row][lane] ?? TILE.VOID) as TileCode;
-        line.push(type === TILE.VOID ? null : this.makeTile(row, lane, type));
+  private addRow(codes: number[]): void {
+    const row = this.grid.length;
+    const line: (Tile | null)[] = [];
+    for (let lane = 0; lane < LANES; lane++) {
+      const type = (codes[lane] ?? TILE.VOID) as TileCode;
+      line.push(type === TILE.VOID ? null : this.makeTile(row, lane, type));
+    }
+    this.grid.push(line);
+  }
+
+  // ---- endless streaming ----
+
+  private startEndless(): void {
+    this.gen = new EndlessGenerator((Math.random() * 1e9) | 0);
+    this.pruned = 0;
+    this.stream(0);
+  }
+
+  /** Endless sector: generates rows ahead of the ship and removes rows far behind it. */
+  stream(shipZ: number): void {
+    if (!this.gen) return;
+    const row = Math.floor(-shipZ / TILE_LEN);
+    while (this.grid.length < row + STREAM_AHEAD) this.addRow(this.gen.next());
+    const keepFrom = row - STREAM_BEHIND;
+    if (keepFrom > this.pruned) {
+      for (let r = this.pruned; r < keepFrom; r++) {
+        for (const t of this.grid[r]) if (t) this.group.remove(t.mesh);
+        this.grid[r] = [];
       }
-      this.grid.push(line);
+      this.pruned = keepFrom;
+      this.crumbles = this.crumbles.filter((t) => t.row >= keepFrom);
     }
   }
 
@@ -215,13 +269,13 @@ export class Track {
   tilesOverlappingXZ(box: AABB): Tile[] {
     const out: Tile[] = [];
     const r0 = Math.max(0, Math.floor(-box.maxZ / TILE_LEN));
-    const r1 = Math.min(this.rows - 1, Math.floor(-box.minZ / TILE_LEN));
+    const r1 = Math.min(this.grid.length - 1, Math.floor(-box.minZ / TILE_LEN));
     const half = (LANES * LANE_W) / 2;
     const l0 = Math.max(0, Math.floor((box.minX + half) / LANE_W));
     const l1 = Math.min(LANES - 1, Math.floor((box.maxX + half) / LANE_W));
     for (let r = r0; r <= r1; r++)
       for (let l = l0; l <= l1; l++) {
-        const t = this.grid[r][l];
+        const t = this.grid[r]?.[l];
         if (!t || !t.solid) continue;
         const b = t.box;
         if (box.minX < b.maxX && box.maxX > b.minX && box.minZ < b.maxZ && box.maxZ > b.minZ) out.push(t);
@@ -267,8 +321,15 @@ export class Track {
     if (launchTop) launchTop.color.setScalar(Math.sin(time * 8) > 0 ? 1 : 0.7);
   }
 
-  /** Restores crumbled tiles for a new run. */
+  /** Restores crumbled tiles for a new run (the endless sector generates a fresh track). */
   reset(): void {
+    if (this.endless) {
+      for (const line of this.grid) for (const t of line) if (t) this.group.remove(t.mesh);
+      this.grid.length = 0;
+      this.crumbles = [];
+      this.startEndless();
+      return;
+    }
     for (const t of this.crumbles) {
       t.solid = true;
       t.touchedAt = null;

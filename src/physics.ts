@@ -23,6 +23,11 @@ export const DEFAULT_TUNING = {
 export type Tuning = typeof DEFAULT_TUNING;
 export const tuning: Tuning = { ...DEFAULT_TUNING };
 
+/** Per-sector difficulty, set by main.ts on level load (and ramped with distance in the endless sector). */
+export const levelMods = {
+  speed: 1, // multiplies minSpeed, cruiseSpeed and maxSpeed
+};
+
 export interface InputState {
   left: boolean;
   right: boolean;
@@ -71,20 +76,24 @@ const LIP_EPS = 0.2; // slightly below the top but falling: snap up instead of c
 
 /** Advance the ship by one fixed step. Mutates `s` and may touch crumbling tiles. */
 export function stepShip(s: ShipState, input: InputState, track: Track, dt: number, time: number): void {
-  if (s.status === 'crashed') return;
+  if (s.status === 'crashed' || s.status === 'warp') return;
   const T = tuning;
   const playing = s.status === 'playing';
+  // After reaching the goal the ship keeps flying under player control; braking brings it to a full stop (docking).
+  const won = s.status === 'won';
+  const active = playing || won;
 
   // Forward speed: ease toward a target picked by throttle input.
-  let target = T.cruiseSpeed;
-  if (!playing) target = 0;
-  else if (input.throttle) target = T.maxSpeed;
-  else if (input.brake) target = T.minSpeed;
+  const k = levelMods.speed;
+  let target = T.cruiseSpeed * k;
+  if (!active) target = 0;
+  else if (input.throttle) target = T.maxSpeed * k;
+  else if (input.brake) target = won ? 0 : T.minSpeed * k;
   s.speed = approach(s.speed, target, (s.speed < target ? T.accel : T.brake) * dt);
-  s.boost = approach(s.boost, 0, T.boostDecay * dt);
+  s.boost = approach(s.boost, 0, (won && input.brake ? T.brake : T.boostDecay) * dt);
 
   // Smooth lateral steering.
-  const steer = playing ? (input.right ? 1 : 0) - (input.left ? 1 : 0) : 0;
+  const steer = active ? (input.right ? 1 : 0) - (input.left ? 1 : 0) : 0;
   s.vx += (steer * T.steerSpeed - s.vx) * Math.min(1, T.steerResponse * dt);
 
   // Jump + gravity.
