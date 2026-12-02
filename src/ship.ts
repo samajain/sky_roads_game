@@ -60,32 +60,27 @@ export class Ship {
   constructor(private readonly spawn: Vec3Like) {
     this.state = createShipState(spawn);
 
-    const hullMat = new THREE.MeshStandardMaterial({
-      color: 0xd8dcef,
-      metalness: 0.6,
-      roughness: 0.3,
-      flatShading: true,
-    });
+    const hullMat = new THREE.MeshLambertMaterial({ color: 0xd8dcef, flatShading: true });
     const hull = new THREE.Mesh(wedgeGeometry(), hullMat);
     this.body.add(hull);
 
-    const hullEdges = new THREE.LineSegments(
-      new THREE.EdgesGeometry(hull.geometry),
-      new THREE.LineBasicMaterial({ color: 0x5ad1ff }),
-    );
-    this.body.add(hullEdges);
+    // dark stripe along the spine, classic low-poly detail
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.02, 1.5), new THREE.MeshBasicMaterial({ color: 0x3a3a8a }));
+    stripe.position.set(0, 0.33, 0.1);
+    stripe.rotation.x = -0.18;
+    this.body.add(stripe);
 
     // Cockpit canopy
     const canopy = new THREE.Mesh(
       new THREE.ConeGeometry(0.18, 0.7, 4),
-      new THREE.MeshStandardMaterial({ color: 0x1a0a40, emissive: 0x6a3dff, emissiveIntensity: 0.6, flatShading: true }),
+      new THREE.MeshLambertMaterial({ color: 0x1a0a40, emissive: 0x4a2dcf, flatShading: true }),
     );
     canopy.rotation.x = -Math.PI / 2;
     canopy.position.set(0, 0.36, 0.15);
     this.body.add(canopy);
 
     // Side fins
-    const finMat = new THREE.MeshStandardMaterial({ color: 0xff4de1, emissive: 0xff4de1, emissiveIntensity: 0.4 });
+    const finMat = new THREE.MeshLambertMaterial({ color: 0xff4de1, emissive: 0x6a1a5a });
     for (const side of [-1, 1]) {
       const fin = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.05, 0.7), finMat);
       fin.position.set(side * 0.68, 0.06, 0.55);

@@ -1,6 +1,6 @@
 # Sky Runner
 
-A 3D space-track runner built with Vite, TypeScript and Three.js. You fly a wedge ship down a 5-lane floating track: dodge gaps, ride boost pads, launch over chasms and land on the goal pad.
+A retro, early-90s-DOS-style 3D space-track runner built with Vite, TypeScript and Three.js. You fly a wedge ship down a 5-lane floating track through six sectors, each with its own space backdrop: dodge gaps, ride boost pads, launch over chasms and land on the goal pad.
 
 ## Commands
 - `npm install`: install dependencies
@@ -8,23 +8,50 @@ A 3D space-track runner built with Vite, TypeScript and Three.js. You fly a wedg
 - `npm run typecheck`: run `tsc --noEmit`
 - `npm run build`: type-check and build into `dist/`
 
+Node was installed as a standalone binary in `~/.local/node`, so you may need `export PATH=$HOME/.local/node/bin:$PATH` first.
+
 ## File structure
 ```
-index.html        page shell; mounts #app and loads src/main.ts
-src/main.ts       renderer, scene and backdrop, keyboard input, 120 Hz fixed-step loop, chase camera, restart
-src/physics.ts    DEFAULT_TUNING / live `tuning`, AABB helpers, stepShip() (speed, steering, jump, gravity, collision, tile effects)
-src/track.ts      TILE codes, LEVEL grid, tile meshes and textures, tile queries, crumble timers, reset
-src/ship.ts       ShipState, SHIP_SIZE (collision box), wedge mesh, engine flame and glow, sync()
-src/hud.ts        speed, distance bar, timer, status messages, debug panel (H) with live tuning sliders
-src/style.css     retro neon HUD styles and scanline overlay
+index.html          page shell; mounts #app and loads src/main.ts
+src/main.ts         retro renderer + scene, level loading, keyboard input, 120 Hz fixed-step loop, chase camera, restart
+src/physics.ts      DEFAULT_TUNING / live `tuning`, AABB helpers, stepShip() (speed, steering, jump, gravity, collision, tile effects)
+src/track.ts        TILE codes, lane/row geometry, pixel-art tile textures, tile queries, crumble timers, reset/dispose
+src/levels.ts       LEVELS: name, backdrop id, palette and grid for each sector
+src/backdrops.ts    per-level space scenery (gas giant, nebula, pulsar, supernova, black hole, galaxy)
+src/ship.ts         ShipState, SHIP_SIZE (collision box), flat-shaded wedge mesh, engine flame/glow, sync()
+src/hud.ts          low-res canvas HUD (cockpit dashboard, pixel-font messages) + DOM debug panel (H)
+src/pixelfont.ts    5x7 bitmap font: drawText() / textWidth()
+src/retro.ts        RetroRenderer: low-res render target -> Bayer-dither color quantize -> pixelated upscale
+src/style.css       pixelated canvas scaling, DOS-style debug dialog
 ```
-Dependencies flow `main → physics/track/ship/hud` and `physics → track, ship`. `track.ts` imports only a *type* from physics, so there are no runtime cycles. Keep it that way.
+Dependencies flow `main → everything`, `physics → track, ship` and `hud → physics, retro, pixelfont`. `track`, `levels` and `backdrops` import only *types* from each other and from physics, so there are no runtime cycles. Keep it that way.
 
-## Coordinates
-- The ship drives toward **-z**. Row `r` covers z from `-r*TILE_LEN` to `-(r+1)*TILE_LEN`.
-- Lane `l` (0..4) is centered at `x = (l - 2) * LANE_W`.
-- Tile tops sit at `y = 0`, and slabs are `TILE_THICK` thick. Ship position is the **bottom-center** of its box.
-- Constants in `track.ts`: `LANES = 5`, `LANE_W = 2`, `TILE_LEN = 4`, `TILE_THICK = 0.6`. Ship box (`SHIP_SIZE` in `ship.ts`): w 1.2 × h 0.5 × d 2.
+## Retro look (retro.ts, hud.ts)
+- The scene renders into a `pixelHeight`-tall render target (default 240; width follows the window aspect). A post shader converts to sRGB, quantizes each channel to `colorLevels` (default 6, about 216 colors) with a 4×4 Bayer ordered dither scaled by `dither`, and draws at that size. CSS `image-rendering: pixelated` stretches it to the window.
+- The HUD is a second canvas at the same low resolution, drawn every frame with `pixelfont.ts`. The bottom ~30 px is a cockpit dashboard: speed gauge, sector name and progress bar, time, and JMP/BST lights. Center messages use colour cycling.
+- Tiles use `MeshBasicMaterial` (unlit, flat colours) with 16×32 pixel-art top textures (`NearestFilter`), darker sides and a lighter front face. Normal tiles alternate shades per row.
+- Fog uses the level's `sky` colour (near 40, far 170) so the track fades in from the distance. Backdrops are not fogged.
+
+## Levels (levels.ts)
+| # | Name | Backdrop |
+|---|------|----------|
+| 1 | ORBIT STATION | ringed gas giant, moon, sun |
+| 2 | NEBULA DRIFT | emission nebula clouds, red planet |
+| 3 | PULSAR RUN | pulsar with sweeping beams that flash when facing you |
+| 4 | SUPERNOVA | looping explosion: flash, shock shells, debris |
+| 5 | EVENT HORIZON | black hole, accretion disk with doppler brightening, lensed halo, photon ring |
+| 6 | GALACTIC CORE | spiral galaxy, orbiting binary star |
+
+A level is `{ name, backdrop, palette: { sky, tileA, tileB, side }, grid }`. Grids are written as 5-character strings using `rep(row, n)` and parsed into `number[][]`. Row 0 is the start. Progress is measured to the first row containing a `5`. Special tiles (boost, launch, crumble, goal) use fixed colors (`SPECIAL` in track.ts) so they read the same in every sector.
+
+### Backdrops (backdrops.ts)
+Each builder returns `{ group, update(time, camera), dispose() }`. `update` copies the camera position onto the group, so scenery sits about 600–1000 units away and never gets closer, like a skybox. Everything uses `fog: false`. Scenery should sit at roughly y 100–350 and z ≈ -850 to be visible above the track. Builders use a seeded `rng()` so they're deterministic. To add a backdrop, write a builder, add its id to `BackdropId` and `BUILDERS`, and reference it from a level.
+
+### Level-design rules of thumb (default tuning)
+- A plain jump covers about 12 units (3 rows) at cruise speed, so a 1–2 row gap is fair. At max speed (W) it covers about 23 units, and with a boost about 22.
+- A launch pad covers about 21 units at cruise and about 42 at max speed, so the landing zone should be long. The ship launches as soon as its nose touches the pad.
+- To cross a crumble tile the ship needs about (TILE_LEN + ship length) / speed < 0.4 s, so at cruise speed you get across and at min speed you don't.
+- Give the player at least 2–3 rows to change lanes before a lane-restricted row (launch pads, tightropes).
 
 ## Tile codes (`TILE` in track.ts)
 | Code | Name    | Behavior |
@@ -34,15 +61,16 @@ Dependencies flow `main → physics/track/ship/hud` and `physics → track, ship
 | 2    | BOOST   | sets `boost = max(boost, boostAdd)`; the bonus decays at `boostDecay` |
 | 3    | LAUNCH  | touching it sets `vy = launchImpulse` (an automatic high jump) |
 | 4    | CRUMBLE | first touch starts a timer; it shakes, then becomes non-solid and drops after `crumbleDelay` s |
-| 5    | GOAL    | landing on it wins the run |
+| 5    | GOAL    | landing on it wins the sector |
 
-### Editing the level
-`LEVEL_SRC` in `track.ts` is an array of 5-character strings, one per row, starting from row 0. It is parsed into `LEVEL: number[][]`. Progress is measured to the first row that contains a `5`. Rules of thumb at default tuning:
-- A plain jump covers about 12 units (3 rows) at cruise, so a 1–2 row gap is fair.
-- A launch pad covers about 21 units at cruise, so use a gap of 4 rows or fewer. The ship launches as soon as its nose touches the pad.
-- To cross a crumble tile the ship needs about (TILE_LEN + ship length) / speed < 0.4 s, so at cruise speed you get across and at min speed you don't.
+## Coordinates
+- The ship drives toward **-z**. Row `r` covers z from `-r*TILE_LEN` to `-(r+1)*TILE_LEN`. Lane `l` (0..4) is centered at `x = (l - 2) * LANE_W`.
+- Tile tops sit at `y = 0`, and slabs are `TILE_THICK` thick. Ship position is the **bottom-center** of its box.
+- Constants: `LANES = 5`, `LANE_W = 2`, `TILE_LEN = 4`, `TILE_THICK = 0.6`. Ship box (`SHIP_SIZE`): w 1.2 × h 0.5 × d 2.
 
-## Tuning constants (`DEFAULT_TUNING` in physics.ts)
+## Tuning constants
+`DEFAULT_TUNING` (physics.ts):
+
 | Key | Default | Meaning |
 |-----|---------|---------|
 | gravity | 30 | downward acceleration (u/s²) |
@@ -58,16 +86,18 @@ Dependencies flow `main → physics/track/ship/hud` and `physics → track, ship
 | crumbleDelay | 0.4 | seconds from first touch until a crumble tile drops |
 | deathY | -15 | falling below this height restarts the run |
 
-`tuning` is the live mutable copy. The debug panel (H) writes to it directly, and **Reset defaults** restores `DEFAULT_TUNING`. Slider changes are not saved: to keep a value, copy it into `DEFAULT_TUNING`.
+`DEFAULT_RETRO` (retro.ts): `pixelHeight` 240, `colorLevels` 6, `dither` 1.
 
-Other constants: `FIXED_DT = 1/120` and `CRASH_RESTART_DELAY = 1` s in `main.ts`, and `LAND_EPS = 0.05` and `LIP_EPS = 0.2` landing tolerances in `physics.ts`.
+`tuning` and `retroSettings` are the live mutable copies. The debug panel (H) writes to them directly, and **Reset defaults** restores both. Slider changes are not saved: to keep a value, copy it into the defaults.
+
+Other constants: `FIXED_DT = 1/120`, `CRASH_RESTART_DELAY = 1` s and `FOG_NEAR`/`FOG_FAR` in `main.ts`, and `LAND_EPS = 0.05` and `LIP_EPS = 0.2` landing tolerances in `physics.ts`.
 
 ## Collision model
 `stepShip` moves the ship, then queries `track.tilesOverlappingXZ(shipBox)`. For each tile it also overlaps in y:
 - If the ship's previous bottom was at or above the top (or it is within `LIP_EPS` and falling), it **lands**: y snaps to the top, it becomes grounded, and the tile effect applies.
 - Otherwise it has hit a side or front face, and the status becomes **crashed**.
 
-Falling below `deathY` sets the status to **fell**, and `main.ts` restarts immediately. A crash restarts after 1 s, and **R** restarts at any time.
+Falling below `deathY` sets the status to **fell**, and `main.ts` restarts immediately. A crash restarts after 1 s, and **R** restarts at any time. After a goal, Space or Enter loads the next sector, wrapping to 1 after the last.
 
 ## Controls
-A/D or ←/→ steer · W/S or ↑/↓ throttle and brake · Space jump · R restart · H debug panel
+A/D or ←/→ steer · W/S or ↑/↓ throttle and brake · Space jump · R restart · H debug panel · 1–6 jump to sector · N next sector · Space/Enter after a goal → next sector

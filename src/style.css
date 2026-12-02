@@ -1,11 +1,3 @@
-:root {
-  --neon: #5ad1ff;
-  --pink: #ff4de1;
-  --green: #4dff9a;
-  --bg: rgba(8, 6, 28, 0.72);
-  font-family: 'Courier New', ui-monospace, Menlo, Consolas, monospace;
-}
-
 * {
   box-sizing: border-box;
 }
@@ -15,161 +7,82 @@ body {
   margin: 0;
   height: 100%;
   overflow: hidden;
-  background: #05030f;
-  color: var(--neon);
+  background: #000;
 }
 
-#app,
-canvas {
-  display: block;
-  width: 100%;
-  height: 100%;
-}
-
-.hud {
+#app {
   position: fixed;
   inset: 0;
-  pointer-events: none;
-  text-shadow: 0 0 6px currentColor;
-  letter-spacing: 0.08em;
 }
 
-.box {
+/* Both canvases are tiny (e.g. 427x240) and stretched with hard pixel edges. */
+.retro-canvas,
+.hud-canvas {
   position: absolute;
-  background: var(--bg);
-  border: 1px solid var(--neon);
-  box-shadow: 0 0 10px rgba(90, 209, 255, 0.35), inset 0 0 12px rgba(90, 209, 255, 0.15);
-  padding: 8px 12px;
-}
-
-.label {
-  font-size: 11px;
-  opacity: 0.85;
-  margin-bottom: 4px;
-}
-
-.value {
-  font-size: 28px;
-  font-weight: bold;
-  color: #fff;
-}
-.value small {
-  font-size: 11px;
-  margin-left: 6px;
-  color: var(--neon);
-}
-
-.bar {
-  width: 160px;
-  height: 8px;
-  border: 1px solid var(--neon);
-  margin-top: 6px;
-}
-.bar.long {
-  width: min(46vw, 480px);
-}
-.bar .fill {
-  height: 100%;
-  width: 0;
-  background: linear-gradient(90deg, var(--neon), var(--pink));
-  box-shadow: 0 0 8px var(--neon);
-}
-.bar .fill.boost {
-  background: linear-gradient(90deg, var(--green), #fff);
-}
-
-.hud-speed {
-  left: 16px;
-  bottom: 16px;
-}
-.hud-progress {
-  top: 16px;
-  left: 50%;
-  transform: translateX(-50%);
-}
-.hud-time {
-  top: 16px;
-  left: 16px;
-}
-.hud-time .value {
-  font-size: 20px;
-}
-
-.hud-msg {
-  position: absolute;
-  top: 38%;
+  inset: 0;
   width: 100%;
-  text-align: center;
+  height: 100%;
+  image-rendering: crisp-edges;
+  image-rendering: pixelated;
 }
-.hud-msg .big {
-  font-size: clamp(36px, 7vw, 80px);
-  font-weight: bold;
-  color: #fff;
-  text-shadow: 0 0 12px var(--pink), 0 0 30px var(--pink);
-}
-.hud-msg .big[data-status='won'] {
-  text-shadow: 0 0 12px var(--green), 0 0 30px var(--green);
-}
-.hud-msg .sub {
-  margin-top: 8px;
-  font-size: 14px;
+.hud-canvas {
+  pointer-events: none;
 }
 
-.hud-help {
+/* Debug panel: a DOS-style dialog box. */
+.debug {
   position: absolute;
-  bottom: 16px;
-  right: 16px;
-  font-size: 11px;
-  opacity: 0.7;
+  top: 12px;
+  right: 12px;
+  width: 310px;
+  padding: 8px 10px 10px;
+  font: 12px/1.3 'Courier New', ui-monospace, Consolas, monospace;
+  color: #e0e0ff;
+  background: #20203a;
+  border: 3px solid;
+  border-color: #8a8ab0 #0a0a14 #0a0a14 #8a8ab0;
+  box-shadow: 4px 4px 0 #000;
 }
-
-.hud-debug {
-  top: 16px;
-  right: 16px;
-  width: 300px;
-  pointer-events: auto;
-  border-color: var(--pink);
-  color: var(--pink);
-}
-.hud-debug.hidden {
+.debug.hidden {
   display: none;
+}
+.debug-title {
+  margin: -8px -10px 8px;
+  padding: 2px 8px;
+  background: #3a3aa0;
+  color: #fff;
+  font-weight: bold;
+  letter-spacing: 0.1em;
 }
 .slider {
   display: grid;
-  grid-template-columns: 110px 1fr 44px;
+  grid-template-columns: 112px 1fr 44px;
   align-items: center;
   gap: 6px;
-  font-size: 11px;
-  margin: 4px 0;
+  margin: 3px 0;
 }
 .slider input {
   width: 100%;
-  accent-color: var(--pink);
+  accent-color: #ff4de1;
 }
 .slider b {
-  color: #fff;
+  color: #ffdc3c;
   text-align: right;
 }
-.hud-debug button {
+.debug button {
   margin-top: 6px;
   font: inherit;
-  font-size: 11px;
-  color: var(--pink);
-  background: transparent;
-  border: 1px solid var(--pink);
-  padding: 3px 8px;
+  color: #000;
+  background: #c0c0d0;
+  border: 2px solid;
+  border-color: #fff #404050 #404050 #fff;
+  padding: 2px 8px;
   cursor: pointer;
 }
-.hud-debug pre {
-  margin: 8px 0 0;
-  font-size: 11px;
-  color: #fff;
-  text-shadow: none;
+.debug button:active {
+  border-color: #404050 #fff #fff #404050;
 }
-
-.scanlines {
-  position: absolute;
-  inset: 0;
-  background: repeating-linear-gradient(to bottom, rgba(0, 0, 0, 0) 0, rgba(0, 0, 0, 0) 2px, rgba(0, 0, 0, 0.18) 3px);
-  mix-blend-mode: multiply;
+.debug pre {
+  margin: 8px 0 0;
+  color: #9affb0;
 }
