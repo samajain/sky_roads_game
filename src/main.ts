@@ -111,9 +111,14 @@ window.addEventListener('keydown', (e) => {
   else if (e.code === 'KeyS' || e.code === 'ArrowDown') press('brk');
   else if (e.code === 'KeyH') hud.toggleDebug();
   else if (e.code === 'KeyM') press('snd');
+  else if (e.code === 'KeyB') {
+    audio.cycleMusic();
+    musicTime = 0;
+  }
   else if (e.code === 'KeyN') loadLevel(levelIndex + 1);
-  else if (/^Digit[1-9]$/.test(e.code)) {
-    const n = Number(e.code.slice(5)) - 1;
+  else if (/^Digit[0-9]$/.test(e.code) || e.code === 'Minus') {
+    // 1-9 -> sectors 1-9, 0 -> 10, '-' -> 11
+    const n = e.code === 'Minus' ? 10 : e.code === 'Digit0' ? 9 : Number(e.code.slice(5)) - 1;
     if (n < LEVELS.length) loadLevel(n);
   }
 });
@@ -170,6 +175,7 @@ let attempt = 0;
 let statusTime = 0;
 let lastStatus: ShipStatus = 'playing';
 let paused = false;
+let musicTime = 99; // seconds since the music style changed (for the banner)
 let flash = 0; // white screen flash at the end of a warp, fades out in the next sector
 const warpCam = new THREE.Vector3(); // camera position when the warp started
 
@@ -333,6 +339,7 @@ function frame(now: number): void {
     acc -= FIXED_DT;
   }
 
+  musicTime += dt;
   if (!paused) {
     updateEndless();
     zoneTime += dt;
@@ -361,6 +368,7 @@ function frame(now: number): void {
     zoneName: track.endless && zone >= 0 ? LEVELS[zone].name : '',
     zoneTime,
     touch: touch.enabled,
+    music: musicTime < 2.5 ? audio.musicName : '',
     pressed: touch.held,
     status: s.status,
     statusTime,

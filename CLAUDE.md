@@ -45,11 +45,15 @@ Dependencies flow `main → everything` (including `audio`, which imports nothin
 | 4 | SUPERNOVA | looping explosion: flash, shock shells, debris |
 | 5 | EVENT HORIZON | black hole, accretion disk with doppler brightening, lensed halo, photon ring |
 | 6 | GALACTIC CORE | spiral galaxy, orbiting binary star |
-| 7 | INFINITY LOOP | endless: cycles through backdrops 1–6 every `ZONE_ROWS` (120) rows |
+| 7 | COMET TRAIL | comet with stretched-sprite tails, icy planet |
+| 8 | ASTEROID BELT | ~70 tumbling low-poly rocks (lit Phong), dusty sun |
+| 9 | WORMHOLE | ring sprites rushing outward from a bright throat |
+| 10 | QUASAR | bright core, accretion disk, twin jets (beam shader), host galaxy glow |
+| 11 | INFINITY LOOP | endless: cycles through backdrops 1–10 every `ZONE_ROWS` (120) rows |
 
 A level is `{ name, backdrop, palette: { sky, tileA, tileB, side }, grid, speed?, crumble?, endless? }`.
 
-**Difficulty ramp:** `speed` multiplies min/cruise/max speed through `levelMods.speed` (physics.ts), and `crumble` multiplies `crumbleDelay`. Sectors 1–6 go from 1.0/1.0 to 1.2/0.8. Re-check the jump and launch rules below when raising them.
+**Difficulty ramp:** `speed` multiplies min/cruise/max speed through `levelMods.speed` (physics.ts), and `crumble` multiplies `crumbleDelay`. Sectors 1–10 go from 1.0/1.0 to 1.36/0.7. Re-check the jump and launch rules below when raising them.
 
 **Endless sector:** `Track.stream()` generates `STREAM_AHEAD` rows ahead of the ship and removes rows `STREAM_BEHIND` behind it. Each restart builds a fresh random track. `EndlessGenerator` chains hand-checked patterns, separated by ≥4 full-width safe rows: a jump covers about 4 rows at ×1.3, so less padding makes back-to-back gaps unfair. Harder patterns unlock as difficulty rises over `ENDLESS_RAMP_ROWS` (450). Speed ramps from ×1.0 to ×1.3 via `endlessSpeed()`. A crash or fall shows GAME OVER with distance and the session best. Grids are written as 5-character strings using `rep(row, n)` and parsed into `number[][]`. Row 0 is the start. Progress is measured to the first row containing a `5`. Special tiles (boost, launch, crumble, goal) use fixed colors (`SPECIAL` in track.ts) so they read the same in every sector.
 
@@ -125,12 +129,12 @@ Falling below `deathY` sets the status to **fell**, and `main.ts` restarts immed
 - To preview both phone layouts on desktop, use `.shots/phone.html` (gitignored; iframes at 390×844 and 844×390 with `?touch=1`). Desktop Chrome can't make a window narrower than about 500 px.
 
 ## Audio (audio.ts)
-All sounds are synthesized (oscillators + a noise buffer); there are no asset files and no background music. The context is created and resumed on any user gesture (`unlock()` on keydown/keyup/pointer/click/touch), which also plays a silent primer buffer. The cockpit SND light is lit only while the context is actually running and not muted. `main.ts` triggers cues from state changes in `fixedStep`: a vy jump → jump or launch, landing after falling → land, a boost increase → boost, and status changes → crash, fall or win. Pressing W/↑ or S/↓ (not key repeat) plays accelerate/decelerate from the keydown handler.
+All sounds are synthesized (oscillators + a noise buffer); there are no asset files. Background music is optional and off by default. **B** cycles `MUSIC_STYLES`: OFF, DEEP DRONE (continuous detuned saws, slow filter LFO), PULSAR PULSE (one-note eighths), STAR ARP (slow single-chord arpeggio), SONAR (pings over noise wind). The choice is saved in localStorage (`skyrunner.music`). Music goes through its own bus with a long echo, and stepped styles use a 50 ms look-ahead scheduler. The context is created and resumed on any user gesture (`unlock()` on keydown/keyup/pointer/click/touch), which also plays a silent primer buffer. The cockpit SND light is lit only while the context is actually running and not muted. `main.ts` triggers cues from state changes in `fixedStep`: a vy jump → jump or launch, landing after falling → land, a boost increase → boost, and status changes → crash, fall or win. Pressing W/↑ or S/↓ (not key repeat) plays accelerate/decelerate from the keydown handler.
 
 ## Controls
 Touch: ◀ ▶ steer · THR/BRK · JUMP (hold to hop; tap to go to the next sector when docked) · II pause · SND mute
 
-Keyboard: A/D or ←/→ steer · W/S or ↑/↓ throttle and brake · Space jump · P/Esc pause · R restart · M mute · H debug panel · 1–6 jump to sector · N next sector · on the goal: S to dock then Space/Enter → next sector, or fly off the end to warp
+Keyboard: A/D or ←/→ steer · W/S or ↑/↓ throttle and brake · Space jump · P/Esc pause · R restart · M mute · B cycle music · H debug panel · 1–9, 0 (=10), − (=11) jump to sector · N next sector · on the goal: S to dock then Space/Enter → next sector, or fly off the end to warp
 
 ## Gotchas
 - The frame `dt` is clamped to ≥ 0: the first rAF timestamp can be earlier than the `performance.now()` taken at startup. A negative dt once made the white warp flash grow and froze the clock.

@@ -66,6 +66,7 @@ export interface HudData {
   zoneName: string; // endless: current backdrop zone
   zoneTime: number; // endless: seconds since entering the zone
   touch: boolean; // show the touch buttons
+  music: string; // non-empty: show the "MUSIC: ..." banner
   pressed: ReadonlySet<string>; // touch buttons currently held
 }
 
@@ -240,7 +241,11 @@ export class Hud {
     this.drawMessages(d, W, H);
 
     if (!d.touch && d.level === 1 && d.attempt === 1 && d.runTime < 7 && d.status === 'playing') {
-      drawText(g, 'A/D STEER  W/S SPEED  SPACE JUMP  P PAUSE  R RETRY  M SOUND  H DEBUG', W / 2, 24, { align: 'center', color: '#c8d0ff', shadow: '#000' });
+      drawText(g, 'A/D STEER  W/S SPEED  SPACE JUMP  P PAUSE  R RETRY  M SOUND  B MUSIC', W / 2, 24, { align: 'center', color: '#c8d0ff', shadow: '#000' });
+    }
+
+    if (d.music) {
+      drawText(g, `MUSIC: ${d.music}`, W / 2, this.layout.topBar + 26, { align: 'center', color: '#8cdcff', shadow: '#000' });
     }
 
     if (d.flash > 0) {

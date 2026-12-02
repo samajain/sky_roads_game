@@ -2,7 +2,7 @@
 // (like a skybox), so its objects always look infinitely far away. Nothing here is fogged.
 import * as THREE from 'three';
 
-export type BackdropId = 'gasGiant' | 'nebula' | 'pulsar' | 'supernova' | 'blackHole' | 'galaxy';
+export type BackdropId = 'gasGiant' | 'nebula' | 'pulsar' | 'supernova' | 'blackHole' | 'galaxy' | 'comet' | 'asteroids' | 'wormhole' | 'quasar';
 
 export interface Backdrop {
   group: THREE.Group;
@@ -730,7 +730,173 @@ function galaxy(): Backdrop {
   });
 }
 
-const BUILDERS: Record<BackdropId, () => Backdrop> = { gasGiant, nebula, pulsar, supernova, blackHole, galaxy };
+/** A great comet with a glowing coma and a long two-part tail, passing an icy planet. */
+function comet(): Backdrop {
+  const g = new THREE.Group();
+  g.add(skyDome({ base: 0x010812, a: 0x1a7aff, b: 0x20e0d0, c: 0xc0f0ff, haze: 0x020a10, band: [0.6, 1, 0.3], seed: 31 }), starLayers(77));
+  const head = new THREE.Vector3(-20, 170, -800);
+  // Tail sprites stretched along the anti-sun direction (up-left), fanning out.
+  const tails: THREE.Sprite[] = [];
+  const tailSpec: [number, number, number, number][] = [
+    // color, length, width, angle offset
+    [0x9fe8ff, 900, 90, 0],
+    [0x60a0ff, 760, 160, 0.06],
+    [0xfff0c0, 620, 50, -0.08],
+  ];
+  const ang = Math.PI * 0.1; // tail streams up and to the right
+  for (const [col, len, wid, off] of tailSpec) {
+    const t = sprite(col, 1, { opacity: 0.7 });
+    t.scale.set(len, wid, 1);
+    t.material.rotation = ang + off;
+    t.position.copy(head).add(new THREE.Vector3(Math.cos(ang + off) * len * 0.42, Math.sin(ang + off) * len * 0.42, -10));
+    tails.push(t);
+    g.add(t);
+  }
+  const coma = sprite(0xc8f4ff, 140);
+  coma.position.copy(head);
+  const nucleus = sprite(0xffffff, 34);
+  nucleus.position.copy(head);
+  g.add(coma, nucleus);
+
+  const pPos = new THREE.Vector3(-380, 150, -700);
+  const ice = planet(120, planetTexture(['#cfe8ff', '#9cc8f0', '#e8f6ff', '#78a8d8', '#ffffff'], 41, { spots: 3 }), new THREE.Vector3(1, 0.4, 0.3), 0x9fd8ff);
+  ice.position.copy(pPos);
+  g.add(ice);
+
+  return makeBackdrop(g, (t) => {
+    tails.forEach((s, i) => (s.material.opacity = 0.6 + 0.12 * Math.sin(t * 1.3 + i * 2)));
+    coma.scale.setScalar(140 + 12 * Math.sin(t * 2.1));
+    ice.rotation.y = t * 0.03;
+  });
+}
+
+/** A field of tumbling low-poly asteroids in front of a dusty orange sky. */
+function asteroids(): Backdrop {
+  const g = new THREE.Group();
+  g.add(skyDome({ base: 0x0c0604, a: 0xff7a28, b: 0xb04018, c: 0xffd080, haze: 0x0a0604, band: [0.2, 1, 0.1], seed: 37, strength: 0.8 }), starLayers(88));
+  const sun = sprite(0xffd8a0, 300);
+  sun.position.set(-520, 260, -700);
+  g.add(sun);
+  const r = rng(91);
+  const rocks: { m: THREE.Mesh; spin: THREE.Vector3; drift: number; base: THREE.Vector3 }[] = [];
+  const colors = [0x8a6a50, 0x6a5040, 0xa08060, 0x584030];
+  for (let i = 0; i < 70; i++) {
+    const geo = new THREE.IcosahedronGeometry(1, 0);
+    const pos = geo.getAttribute('position');
+    for (let k = 0; k < pos.count; k++) pos.setXYZ(k, pos.getX(k) * (0.7 + r() * 0.6), pos.getY(k) * (0.6 + r() * 0.6), pos.getZ(k) * (0.7 + r() * 0.6));
+    geo.computeVertexNormals();
+    const m = new THREE.Mesh(
+      geo,
+      new THREE.MeshPhongMaterial({ color: colors[i % colors.length], flatShading: true, shininess: 5, fog: false }),
+    );
+    const dist = 250 + r() * 600;
+    const a = -Math.PI / 2 + (r() - 0.5) * 2.2;
+    const base = new THREE.Vector3(Math.cos(a) * dist, 30 + r() * 300, Math.sin(a) * dist);
+    m.position.copy(base);
+    m.scale.setScalar(4 + Math.pow(r(), 3) * (dist / 20));
+    m.rotation.set(r() * 6, r() * 6, r() * 6);
+    rocks.push({ m, spin: new THREE.Vector3(r() - 0.5, r() - 0.5, r() - 0.5).multiplyScalar(0.6), drift: (r() - 0.5) * 6, base });
+    g.add(m);
+  }
+  return makeBackdrop(g, (t) => {
+    for (const k of rocks) {
+      k.m.rotation.set(k.spin.x * t, k.spin.y * t, k.spin.z * t);
+      k.m.position.x = k.base.x + Math.sin(t * 0.05) * k.drift * 4;
+    }
+  });
+}
+
+/** A swirling wormhole: concentric rings rushing outward from a bright throat. */
+function wormhole(): Backdrop {
+  const g = new THREE.Group();
+  g.add(skyDome({ base: 0x06020e, a: 0x8a20ff, b: 0x20c0ff, c: 0xff40c0, haze: 0x04020a, band: [0, 1, 0.6], seed: 43, strength: 0.9 }), starLayers(99));
+  const pos = new THREE.Vector3(0, 210, -820);
+  const glow = sprite(0x6a40ff, 900, { opacity: 0.35 });
+  glow.position.copy(pos);
+  g.add(glow);
+  const N = 16;
+  const rings: THREE.Sprite[] = [];
+  const colors = [0x8a6aff, 0x40d0ff, 0xff60d0];
+  for (let i = 0; i < N; i++) {
+    const ring = sprite(colors[i % colors.length], 100, { map: ringTexture(0.8, 0.07) });
+    ring.position.copy(pos);
+    rings.push(ring);
+    g.add(ring);
+  }
+  const throat = sprite(0xffffff, 60);
+  throat.position.copy(pos);
+  g.add(throat);
+  return makeBackdrop(g, (t) => {
+    rings.forEach((ring, i) => {
+      const p = (t * 0.25 + i / N) % 1; // 0 = deep in the throat, 1 = rushing past
+      ring.scale.setScalar(20 * Math.exp(p * 3.6));
+      ring.material.opacity = Math.sin(p * Math.PI) * 0.9;
+      ring.material.rotation = p * 2 + i;
+    });
+    throat.scale.setScalar(60 + 15 * Math.sin(t * 3));
+  });
+}
+
+/** A quasar: blinding core, hot accretion disk and twin relativistic jets inside a faint host galaxy. */
+function quasar(): Backdrop {
+  const g = new THREE.Group();
+  g.add(skyDome({ base: 0x060410, a: 0x3050ff, b: 0xff8030, c: 0xffe0a0, haze: 0x04030a, band: [-0.4, 1, 0.3], seed: 47 }), starLayers(111));
+  const pos = new THREE.Vector3(-60, 220, -840);
+  const host = sprite(0xffb070, 800, { opacity: 0.25, map: cloudTexture(501) });
+  host.position.copy(pos);
+  g.add(host);
+
+  const tilt = new THREE.Group();
+  tilt.position.copy(pos);
+  tilt.rotation.set(0.25, 0, -0.35);
+  const diskMat = diskMaterial(40, 220, 1.4, 0.8);
+  const disk = new THREE.Mesh(new THREE.RingGeometry(40, 220, 128, 1), diskMat);
+  disk.rotation.x = -Math.PI / 2 + 0.25;
+  tilt.add(disk);
+  const LEN = 600;
+  const jetGeo = new THREE.CylinderGeometry(26, 2, LEN, 16, 1, true).translate(0, LEN / 2, 0);
+  const jetMats: THREE.ShaderMaterial[] = [];
+  for (const dir of [0, Math.PI]) {
+    const mat = new THREE.ShaderMaterial({
+      uniforms: { color: { value: new THREE.Color(0xa8d0ff) }, len: { value: LEN }, intensity: { value: 1.1 } },
+      vertexShader: BEAM_VERT,
+      fragmentShader: BEAM_FRAG,
+      transparent: true,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const jet = new THREE.Mesh(jetGeo, mat);
+    jet.rotation.z = dir;
+    tilt.add(jet);
+    jetMats.push(mat);
+  }
+  g.add(tilt);
+  const core = sprite(0xffffff, 90);
+  core.position.copy(pos);
+  const corona = sprite(0xffe0b0, 300, { opacity: 0.6 });
+  corona.position.copy(pos);
+  g.add(corona, core);
+  return makeBackdrop(g, (t) => {
+    diskMat.uniforms.time.value = t;
+    const flicker = 0.9 + 0.2 * Math.sin(t * 5.3) * Math.sin(t * 1.7);
+    jetMats.forEach((m) => (m.uniforms.intensity.value = flicker));
+    core.scale.setScalar(80 + 25 * flicker);
+  });
+}
+
+const BUILDERS: Record<BackdropId, () => Backdrop> = {
+  gasGiant,
+  nebula,
+  pulsar,
+  supernova,
+  blackHole,
+  galaxy,
+  comet,
+  asteroids,
+  wormhole,
+  quasar,
+};
 
 export function createBackdrop(id: BackdropId): Backdrop {
   return BUILDERS[id]();
