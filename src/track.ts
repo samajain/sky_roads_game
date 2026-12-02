@@ -1,8 +1,9 @@
-// Track: tile codes, the level grid, tile meshes and crumbling-tile state.
+// Track: tile codes, tile meshes (pixel-art textures), tile queries and crumbling-tile state.
 import * as THREE from 'three';
 import type { AABB } from './physics';
+import type { LevelDef, LevelPalette } from './levels';
 
-/** Tile codes used in the level grid. */
+/** Tile codes used in level grids (see levels.ts). */
 export const TILE = {
   VOID: 0, // gap: nothing to stand on
   NORMAL: 1, // plain platform
@@ -18,56 +19,6 @@ export const LANE_W = 2; // world units per lane (x)
 export const TILE_LEN = 4; // world units per row (z)
 export const TILE_THICK = 0.6; // tile slab thickness below y = 0
 
-/**
- * Level grid. Each string is one row of 5 lanes (left to right), one digit per tile.
- * Row 0 is the start; the ship drives toward higher rows (world -z).
- */
-const LEVEL_SRC: string[] = [
-  // warm-up
-  '11111', '11111', '11111', '11111', '11111', '11111',
-  '01110', '01110', '01110', '01110',
-  '11111', '11111',
-  // first jumps: a 1-row gap, then a 2-row gap
-  '00000',
-  '11111', '11111', '11111',
-  '00000', '00000',
-  '11111', '11111', '11111',
-  // split lanes
-  '10101', '10101', '10101', '10101', '10101', '10101',
-  '11111', '11111',
-  // boost strip into a jump
-  '01210', '01210', '01210', '11111', '11111', '11111',
-  '00000', '00000',
-  '11111', '11111', '11111',
-  // crumbling bridge: keep your speed up
-  '00400', '00400', '00400', '00400', '00400', '00400',
-  '11111', '11111',
-  // launch pad over a 4-row chasm
-  '11111', '00300', '00000', '00000', '00000', '00000',
-  '11111', '11111', '11111',
-  // zig-zag
-  '11000', '11000', '11100', '01100', '01110', '00110', '00111',
-  '00011', '00011', '00111', '01110', '11100', '11000',
-  '11111', '11111',
-  // crumble field
-  '44444', '14441', '44444', '14441', '11111',
-  '00000',
-  '11111', '11111', '11111', '02220', '02220', '11111',
-  // boosted triple gap
-  '00000', '00000', '00000',
-  '11111', '11111',
-  // tightrope
-  '00100', '00100', '00100', '00100', '00100', '00100', '00100', '00100',
-  '01110', '11111',
-  // final launch: hit the center pad
-  '11111', '11311', '00000', '00000', '00000', '00000',
-  '11111', '11111', '11111',
-  // finish
-  '55555', '55555', '55555',
-];
-
-export const LEVEL: number[][] = LEVEL_SRC.map((row) => [...row].map(Number));
-
 export const laneX = (lane: number) => (lane - (LANES - 1) / 2) * LANE_W;
 export const rowZ = (row: number) => -(row + 0.5) * TILE_LEN;
 
@@ -82,134 +33,108 @@ export interface Tile {
   fallVy: number;
 }
 
-// ---------- visuals ----------
+// ---------- pixel-art textures ----------
 
-const SIDE_COLORS: Record<number, number> = {
-  [TILE.NORMAL]: 0x2a2f55,
-  [TILE.BOOST]: 0x0f5a3a,
-  [TILE.LAUNCH]: 0x6a1d5a,
-  [TILE.CRUMBLE]: 0x5a3018,
-  [TILE.GOAL]: 0x1a4a5a,
-};
-const EDGE_COLORS: Record<number, number> = {
-  [TILE.NORMAL]: 0x5ad1ff,
-  [TILE.BOOST]: 0x4dff9a,
-  [TILE.LAUNCH]: 0xff4de1,
-  [TILE.CRUMBLE]: 0xff9a3c,
-  [TILE.GOAL]: 0xffffff,
+const TEX_W = 16;
+const TEX_H = 32;
+
+/** Fixed colors for special tiles, so they read the same in every sector. */
+const SPECIAL: Record<number, { base: number; ink: number; side: number }> = {
+  [TILE.BOOST]: { base: 0x1f9a3c, ink: 0x9aff6a, side: 0x0e4a1c },
+  [TILE.LAUNCH]: { base: 0xc8a01a, ink: 0xff3020, side: 0x5a440a },
+  [TILE.CRUMBLE]: { base: 0x8a4428, ink: 0x2a0f08, side: 0x3e1a0e },
+  [TILE.GOAL]: { base: 0xf0f0f0, ink: 0x101010, side: 0x505050 },
 };
 
-/** Draws the top-face texture. Canvas top = +z (toward camera), canvas bottom = forward (-z). */
-function makeTopTexture(type: number): THREE.CanvasTexture {
+/** CSS color for a 0xRRGGBB value, optionally brightened/darkened by factor f. */
+function srgb(hex: number, f = 1): string {
+  const r = Math.min(255, Math.round(((hex >> 16) & 255) * f));
+  const g = Math.min(255, Math.round(((hex >> 8) & 255) * f));
+  const b = Math.min(255, Math.round((hex & 255) * f));
+  return `rgb(${r},${g},${b})`;
+}
+
+/** Draws a tile top. Canvas top = +z (toward camera), canvas bottom = forward (-z). */
+function topTexture(type: number, variant: number, p: LevelPalette, row: number): THREE.CanvasTexture {
   const c = document.createElement('canvas');
-  c.width = 128;
-  c.height = 256;
+  c.width = TEX_W;
+  c.height = TEX_H;
   const g = c.getContext('2d')!;
-  const W = c.width;
-  const H = c.height;
+  const px = (x: number, y: number, col: string) => {
+    g.fillStyle = col;
+    g.fillRect(x, y, 1, 1);
+  };
+  const border = (base: number) => {
+    g.fillStyle = srgb(base, 0.62);
+    g.fillRect(0, 0, TEX_W, 1);
+    g.fillRect(0, 0, 1, TEX_H);
+    g.fillStyle = srgb(base, 0.45);
+    g.fillRect(0, TEX_H - 1, TEX_W, 1);
+    g.fillRect(TEX_W - 1, 0, 1, TEX_H);
+    g.fillStyle = srgb(base, 1.25);
+    g.fillRect(1, 1, TEX_W - 2, 1);
+    g.fillRect(1, 1, 1, TEX_H - 2);
+  };
 
-  switch (type) {
-    case TILE.NORMAL: {
-      g.fillStyle = '#1b1f3d';
-      g.fillRect(0, 0, W, H);
-      g.strokeStyle = '#2f3a78';
-      g.lineWidth = 2;
-      for (let y = 0; y <= H; y += 32) {
-        g.beginPath();
-        g.moveTo(0, y);
-        g.lineTo(W, y);
-        g.stroke();
-      }
-      g.beginPath();
-      g.moveTo(W / 2, 0);
-      g.lineTo(W / 2, H);
-      g.stroke();
-      break;
-    }
-    case TILE.BOOST: {
-      g.fillStyle = '#062a1a';
-      g.fillRect(0, 0, W, H);
-      g.strokeStyle = '#4dff9a';
-      g.lineWidth = 12;
-      g.lineCap = 'round';
-      for (let y = 20; y < H; y += 64) {
-        g.beginPath();
-        g.moveTo(24, y);
-        g.lineTo(W / 2, y + 36);
-        g.lineTo(W - 24, y);
-        g.stroke();
-      }
-      break;
-    }
-    case TILE.LAUNCH: {
-      g.fillStyle = '#2a0626';
-      g.fillRect(0, 0, W, H);
-      g.strokeStyle = '#ff4de1';
-      g.lineWidth = 8;
-      for (const r of [48, 30, 12]) {
-        g.beginPath();
-        g.arc(W / 2, H / 2, r, 0, Math.PI * 2);
-        g.stroke();
-      }
-      break;
-    }
-    case TILE.CRUMBLE: {
-      g.fillStyle = '#3a1d0c';
-      g.fillRect(0, 0, W, H);
-      g.strokeStyle = '#ff9a3c';
-      g.lineWidth = 3;
-      const cracks = [
-        [10, 30, 50, 70, 40, 120, 70, 160],
-        [118, 40, 80, 90, 100, 140],
-        [20, 230, 60, 190, 64, 140],
-        [110, 220, 84, 180, 100, 150],
-      ];
-      for (const pts of cracks) {
-        g.beginPath();
-        g.moveTo(pts[0], pts[1]);
-        for (let i = 2; i < pts.length; i += 2) g.lineTo(pts[i], pts[i + 1]);
-        g.stroke();
-      }
-      break;
-    }
-    case TILE.GOAL: {
-      const s = 32;
-      for (let y = 0; y < H; y += s)
-        for (let x = 0; x < W; x += s) {
-          g.fillStyle = (x / s + y / s) % 2 === 0 ? '#e8faff' : '#0b1420';
-          g.fillRect(x, y, s, s);
+  if (type === TILE.NORMAL) {
+    const base = variant ? p.tileB : p.tileA;
+    g.fillStyle = srgb(base);
+    g.fillRect(0, 0, TEX_W, TEX_H);
+    border(base);
+    // rivets
+    for (const [x, y] of [[3, 3], [12, 3], [3, 28], [12, 28]]) px(x, y, srgb(base, 0.6));
+  } else {
+    const s = SPECIAL[type];
+    const ink = srgb(s.ink);
+    g.fillStyle = srgb(s.base);
+    g.fillRect(0, 0, TEX_W, TEX_H);
+    if (type === TILE.BOOST) {
+      // chevrons pointing forward (down the canvas)
+      for (const y0 of [4, 14, 24])
+        for (let i = 0; i < 5; i++) {
+          g.fillStyle = ink;
+          g.fillRect(2 + i, y0 + i, 2, 2);
+          g.fillRect(12 - i, y0 + i, 2, 2);
         }
-      break;
+      border(s.base);
+    } else if (type === TILE.LAUNCH) {
+      for (let y = 0; y < TEX_H; y++)
+        for (let x = 0; x < TEX_W; x++) {
+          const d = Math.hypot(x + 0.5 - 8, (y + 0.5 - 16) * 0.55);
+          if (d < 1.6) px(x, y, '#fff8a0');
+          else if (Math.floor(d) === 3 || Math.floor(d) === 6) px(x, y, ink);
+        }
+      border(s.base);
+    } else if (type === TILE.CRUMBLE) {
+      // jagged cracks, seeded by row so neighbours differ
+      let seed = row * 7 + 3;
+      const rand = () => ((seed = (seed * 16807) % 2147483647) % 1000) / 1000;
+      for (let k = 0; k < 3; k++) {
+        let x = Math.floor(2 + rand() * 12);
+        for (let y = 2 + k * 9; y < TEX_H - 2 && y < 12 + k * 9; y++) {
+          px(x, y, ink);
+          x = Math.max(1, Math.min(TEX_W - 2, x + Math.round(rand() * 2 - 1)));
+        }
+      }
+      border(s.base);
+    } else if (type === TILE.GOAL) {
+      for (let y = 0; y < TEX_H; y += 4)
+        for (let x = 0; x < TEX_W; x += 4) {
+          g.fillStyle = ((x + y) / 4) % 2 === 0 ? srgb(s.base) : ink;
+          g.fillRect(x, y, 4, 4);
+        }
     }
   }
+
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.magFilter = THREE.NearestFilter;
+  tex.minFilter = THREE.NearestMipmapNearestFilter;
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.anisotropy = 4;
   return tex;
 }
 
-function makeMaterials(type: number): THREE.MeshStandardMaterial[] {
-  const side = new THREE.MeshStandardMaterial({
-    color: SIDE_COLORS[type],
-    roughness: 0.6,
-    metalness: 0.3,
-  });
-  const tex = makeTopTexture(type);
-  const top = new THREE.MeshStandardMaterial({
-    map: tex,
-    emissiveMap: tex,
-    emissive: 0xffffff,
-    emissiveIntensity: type === TILE.NORMAL ? 0.35 : 0.8,
-    roughness: 0.5,
-    metalness: 0.2,
-  });
-  // BoxGeometry face order: +x, -x, +y (top), -y, +z, -z
-  return [side, side, top, side, side, side];
-}
-
-const tileGeometry = new THREE.BoxGeometry(LANE_W * 0.96, TILE_THICK, TILE_LEN * 0.98);
-const edgeGeometry = new THREE.EdgesGeometry(tileGeometry);
+const tileGeometry = new THREE.BoxGeometry(LANE_W * 0.97, TILE_THICK, TILE_LEN * 0.985);
 
 // ---------- track ----------
 
@@ -220,37 +145,48 @@ export class Track {
   /** Distance (world units) from the start line to the first goal row. */
   readonly finishDistance: number;
 
-  private materials = new Map<number, THREE.MeshStandardMaterial[]>();
+  private readonly palette: LevelPalette;
+  private materials = new Map<string, THREE.Material[]>();
   private crumbles: Tile[] = [];
 
-  constructor(level: number[][]) {
-    this.rows = level.length;
-    const goalRow = level.findIndex((r) => r.includes(TILE.GOAL));
+  constructor(level: LevelDef) {
+    this.palette = level.palette;
+    const grid = level.grid;
+    this.rows = grid.length;
+    const goalRow = grid.findIndex((r) => r.includes(TILE.GOAL));
     this.finishDistance = (goalRow >= 0 ? goalRow : this.rows) * TILE_LEN;
 
-    for (let row = 0; row < level.length; row++) {
+    for (let row = 0; row < grid.length; row++) {
       const line: (Tile | null)[] = [];
       for (let lane = 0; lane < LANES; lane++) {
-        const type = (level[row][lane] ?? TILE.VOID) as TileCode;
+        const type = (grid[row][lane] ?? TILE.VOID) as TileCode;
         line.push(type === TILE.VOID ? null : this.makeTile(row, lane, type));
       }
       this.grid.push(line);
     }
   }
 
+  private materialsFor(type: TileCode, row: number): THREE.Material[] {
+    // Normal tiles alternate shades per row; crumble tiles get a few crack variants.
+    const variant = type === TILE.NORMAL ? row % 2 : type === TILE.CRUMBLE ? row % 3 : 0;
+    const key = `${type}:${variant}`;
+    let mats = this.materials.get(key);
+    if (mats) return mats;
+
+    const sideHex = type === TILE.NORMAL ? this.palette.side : SPECIAL[type].side;
+    const side = new THREE.MeshBasicMaterial({ color: sideHex });
+    const front = new THREE.MeshBasicMaterial({ color: new THREE.Color(sideHex).multiplyScalar(1.6) });
+    const bottom = new THREE.MeshBasicMaterial({ color: new THREE.Color(sideHex).multiplyScalar(0.5) });
+    const top = new THREE.MeshBasicMaterial({ map: topTexture(type, variant, this.palette, row) });
+    // BoxGeometry face order: +x, -x, +y (top), -y, +z (front, toward camera), -z
+    mats = [side, side, top, bottom, front, side];
+    this.materials.set(key, mats);
+    return mats;
+  }
+
   private makeTile(row: number, lane: number, type: TileCode): Tile {
-    let mats = this.materials.get(type);
-    if (!mats) {
-      mats = makeMaterials(type);
-      this.materials.set(type, mats);
-    }
-    const mesh = new THREE.Mesh(tileGeometry, mats);
+    const mesh = new THREE.Mesh(tileGeometry, this.materialsFor(type, row));
     mesh.position.set(laneX(lane), -TILE_THICK / 2, rowZ(row));
-    const edges = new THREE.LineSegments(
-      edgeGeometry,
-      new THREE.LineBasicMaterial({ color: EDGE_COLORS[type], transparent: true, opacity: 0.7 }),
-    );
-    mesh.add(edges);
     this.group.add(mesh);
 
     const zNear = -row * TILE_LEN;
@@ -302,14 +238,13 @@ export class Track {
   update(dt: number, time: number, crumbleDelay: number, gravity: number): void {
     for (const t of this.crumbles) {
       if (t.touchedAt === null) continue;
-      const base = rowZ(t.row);
       if (t.solid) {
         if (time - t.touchedAt >= crumbleDelay) {
           t.solid = false;
         } else {
           // shake harder as the drop approaches
-          const k = 0.04 + 0.1 * ((time - t.touchedAt) / Math.max(crumbleDelay, 1e-3));
-          t.mesh.position.set(laneX(t.lane) + (Math.random() - 0.5) * k, -TILE_THICK / 2 + (Math.random() - 0.5) * k, base);
+          const k = 0.04 + 0.12 * ((time - t.touchedAt) / Math.max(crumbleDelay, 1e-3));
+          t.mesh.position.set(laneX(t.lane) + (Math.random() - 0.5) * k, -TILE_THICK / 2 + (Math.random() - 0.5) * k, rowZ(t.row));
         }
       } else if (t.mesh.visible) {
         t.fallVy -= gravity * dt;
@@ -321,12 +256,15 @@ export class Track {
     }
   }
 
-  /** Per-frame cosmetic animation (scrolling boost chevrons, pulsing launch pads). */
+  /** Per-frame cosmetic animation: chevrons scroll, launch pads pulse. */
   animate(time: number): void {
-    const boost = this.materials.get(TILE.BOOST);
-    if (boost?.[2].map) boost[2].map.offset.y = (time * 1.5) % 1;
-    const launch = this.materials.get(TILE.LAUNCH);
-    if (launch) launch[2].emissiveIntensity = 0.6 + 0.5 * Math.sin(time * 6);
+    const boostTop = this.materials.get(`${TILE.BOOST}:0`)?.[2] as THREE.MeshBasicMaterial | undefined;
+    if (boostTop?.map) {
+      // step in whole texels for a chunky, retro scroll
+      boostTop.map.offset.y = Math.floor((time * 24) % TEX_H) / TEX_H;
+    }
+    const launchTop = this.materials.get(`${TILE.LAUNCH}:0`)?.[2] as THREE.MeshBasicMaterial | undefined;
+    if (launchTop) launchTop.color.setScalar(Math.sin(time * 8) > 0 ? 1 : 0.7);
   }
 
   /** Restores crumbled tiles for a new run. */
@@ -339,5 +277,14 @@ export class Track {
       t.mesh.rotation.set(0, 0, 0);
       t.mesh.position.set(laneX(t.lane), -TILE_THICK / 2, rowZ(t.row));
     }
+  }
+
+  dispose(): void {
+    for (const mats of this.materials.values())
+      for (const m of new Set(mats)) {
+        (m as THREE.MeshBasicMaterial).map?.dispose();
+        m.dispose();
+      }
+    this.materials.clear();
   }
 }
